@@ -30,6 +30,7 @@ const IMAGE_TYPES = {
   'image/heif': 'heif',
 };
 const ALLOWED_NAME_EXTS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif'];
+const FEEDBACK_STATUSES = ['open', 'in_progress', 'done', 'needs_review', 'rejected'];
 
 // 기존 DB에 누락된 컬럼을 추가할 때 사용하는 정의 (PRIMARY KEY / UNIQUE 컬럼 제외)
 const MIGRATION_COLUMNS = {
@@ -70,6 +71,17 @@ const MIGRATION_COLUMNS = {
     uploaded_by: 'INTEGER',
     uploaded_by_name: "TEXT NOT NULL DEFAULT ''",
     created_at: "TEXT NOT NULL DEFAULT ''",
+  },
+  feedbacks: {
+    title: "TEXT NOT NULL DEFAULT ''",
+    content: "TEXT NOT NULL DEFAULT ''",
+    status: "TEXT NOT NULL DEFAULT 'open'",
+    ai_note: "TEXT NOT NULL DEFAULT ''",
+    commit_sha: "TEXT NOT NULL DEFAULT ''",
+    created_by: 'INTEGER',
+    created_by_name: "TEXT NOT NULL DEFAULT ''",
+    created_at: "TEXT NOT NULL DEFAULT ''",
+    updated_at: "TEXT NOT NULL DEFAULT ''",
   },
 };
 
@@ -209,6 +221,18 @@ function initSchema() {
     uploaded_by_name TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
   )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS feedbacks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    ai_note TEXT NOT NULL DEFAULT '',
+    commit_sha TEXT NOT NULL DEFAULT '',
+    created_by INTEGER,
+    created_by_name TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`);
 
   // 누락 컬럼 추가: 트랜잭션 밖에서 확인 후, 트랜잭션 안에서 다시 확인한다.
   if (missingColumns().length > 0) {
@@ -221,6 +245,7 @@ function initSchema() {
 
   db.exec('CREATE INDEX IF NOT EXISTS idx_gatherings_met_at ON gatherings(met_at DESC, id DESC)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_photos_gathering ON photos(gathering_id, sort_order, created_at)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_feedbacks_status_id ON feedbacks(status, id DESC)');
 
   if (!dbOne("SELECT value FROM settings WHERE key = 'app_title'")) {
     transaction(() => {
@@ -607,6 +632,26 @@ function readGatheringInput(data) {
     attendees: readList(data, 'attendees', '참석자', 30, 50),
     menus: readList(data, 'menus', '메뉴', 50, 50),
   };
+}
+
+function formatFeedback(row) {
+  return {
+    id: Number(row.id),
+    title: String(row.title),
+    content: String(row.content),
+    status: String(row.status),
+    aiNote: String(row.ai_note),
+    commitSha: String(row.commit_sha),
+    createdBy: Number(row.created_by),
+    createdByName: String(row.created_by_name),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+function fetchFeedback(id) {
+  const row = dbOne('SELECT * FROM feedbacks WHERE id = ?', [Number(id)]);
+  return row ? formatFeedback(row) : null;
 }
 
 function originalPath(id, ext) {
@@ -1091,6 +1136,62 @@ async function actionDeleteMember(ctx) {
   return { ok: true };
 }
 
+async function actionFeedbacks(ctx) {
+  requireMember(ctx);
+  const feedbacks = dbAll('SELECT * FROM feedbacks ORDER BY id DESC').map(formatFeedback);
+  return { ok: true, feedbacks };
+}
+
+async function actionCreateFeedback(ctx) {
+  const me = requireMember(ctx);
+  const data = await readJsonBody(ctx.req);
+  const title = readText(data, 'title', '제목', 1, 80);
+  const content = readText(data, 'content', '내용', 1, 2000);
+  const id = transaction(() => {
+    const now = nowIso();
+    const result = dbRun(
+      "INSERT INTO feedbacks (title, content, status, created_by, created_by_name, created_at, updated_at) VALUES (?, ?, 'open', ?, ?, ?, ?)",
+      [title, content, me.id, me.name, now, now],
+    );
+    return Number(result.lastInsertRowid);
+  });
+  return { ok: true, feedback: fetchFeedback(id) };
+}
+
+async function actionDeleteFeedback(ctx) {
+  const me = requireMember(ctx);
+  const data = await readJsonBody(ctx.req);
+  const id = readId(inputValue(data, 'id'));
+  transaction(() => {
+    const cur = dbOne('SELECT created_by FROM feedbacks WHERE id = ?', [id]);
+    if (!cur) fail(404, '개선 요청을 찾을 수 없습니다.');
+    if (Number(cur.created_by) !== me.id && me.is_admin !== 1) {
+      fail(403, '작성자 본인 또는 관리자만 삭제할 수 있습니다.');
+    }
+    dbRun('DELETE FROM feedbacks WHERE id = ?', [id]);
+  });
+  return { ok: true };
+}
+
+async function actionUpdateFeedbackStatus(ctx) {
+  requireAdmin(ctx);
+  const data = await readJsonBody(ctx.req);
+  const id = readId(inputValue(data, 'id'));
+  const status = inputValue(data, 'status');
+  if (typeof status !== 'string' || !FEEDBACK_STATUSES.includes(status)) fail(400, '상태 값이 올바르지 않습니다.');
+  // 생략한 항목은 기존 값을 유지한다.
+  const aiNote = hasInput(data, 'aiNote') ? readText(data, 'aiNote', 'AI 처리 결과', 0, 1000) : null;
+  const commitSha = hasInput(data, 'commitSha') ? readText(data, 'commitSha', '커밋 SHA', 0, 40) : null;
+  transaction(() => {
+    const result = dbRun(
+      'UPDATE feedbacks SET status = ?, ai_note = COALESCE(?, ai_note), commit_sha = COALESCE(?, commit_sha), updated_at = ? WHERE id = ?',
+      [status, aiNote, commitSha, nowIso(), id],
+    );
+    if (Number(result.changes) === 0) fail(404, '개선 요청을 찾을 수 없습니다.');
+  });
+  return { ok: true, feedback: fetchFeedback(id) };
+}
+
 // ---------------------------------------------------------------------------
 // 라우터
 // ---------------------------------------------------------------------------
@@ -1111,6 +1212,10 @@ const ROUTES = {
   create_member: ['POST', actionCreateMember],
   update_member: ['POST', actionUpdateMember],
   delete_member: ['POST', actionDeleteMember],
+  feedbacks: ['GET', actionFeedbacks],
+  create_feedback: ['POST', actionCreateFeedback],
+  delete_feedback: ['POST', actionDeleteFeedback],
+  update_feedback_status: ['POST', actionUpdateFeedbackStatus],
 };
 
 const API_PATHS = new Set(['/api', '/api/', '/api/index.php']);
