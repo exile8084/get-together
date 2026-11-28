@@ -13,15 +13,28 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { ApiError, changeMyPassword, createMember, deleteMember, updateAppTitle, updateMember } from '../api';
+import {
+  ApiError,
+  changeMyPassword,
+  createMember,
+  deleteMember,
+  updateAppTitle,
+  updateGeminiKey,
+  updateMember,
+} from '../api';
 import type { Me, Member } from '../types';
+import AiIcon from './AiIcon';
 
 interface SettingsModalProps {
   me: Me;
   appTitle: string;
   members: Member[];
+  hasGeminiKey: boolean;
+  /** 처음 열 때 보여줄 탭 (관리자 탭은 관리자에게만 표시) */
+  initialTab?: Tab;
   onClose: () => void;
   onAppTitleChange: (title: string) => void;
+  onGeminiKeyChange: (hasGeminiKey: boolean) => void;
   /** 멤버 변경 후 세션(멤버 목록)을 다시 불러온다 */
   onMembersChanged: () => Promise<void>;
   onToast: (message: string, type?: 'success' | 'error') => void;
@@ -44,13 +57,16 @@ export default function SettingsModal({
   me,
   appTitle,
   members,
+  hasGeminiKey,
+  initialTab = 'account',
   onClose,
   onAppTitleChange,
+  onGeminiKeyChange,
   onMembersChanged,
   onToast,
   onError,
 }: SettingsModalProps) {
-  const [tab, setTab] = useState<Tab>('account');
+  const [tab, setTab] = useState<Tab>(initialTab);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -120,6 +136,12 @@ export default function SettingsModal({
             <>
               <AdminNotice />
               <AppTitleSection appTitle={appTitle} onAppTitleChange={onAppTitleChange} onToast={onToast} onError={onError} />
+              <GeminiKeySection
+                hasGeminiKey={hasGeminiKey}
+                onGeminiKeyChange={onGeminiKeyChange}
+                onToast={onToast}
+                onError={onError}
+              />
               <MemberListSection
                 me={me}
                 members={members}
@@ -325,6 +347,102 @@ function AppTitleSection({
         <p className="mt-2.5 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600" role="alert">
           {error}
         </p>
+      )}
+    </section>
+  );
+}
+
+function GeminiKeySection({
+  hasGeminiKey,
+  onGeminiKeyChange,
+  onToast,
+  onError,
+}: SectionCommonProps & { hasGeminiKey: boolean; onGeminiKeyChange: (hasGeminiKey: boolean) => void }) {
+  const [apiKey, setApiKey] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  async function save(value: string, success: string, fallback: string) {
+    setSaving(true);
+    setError('');
+    try {
+      onGeminiKeyChange(await updateGeminiKey(value));
+      setApiKey('');
+      onToast(success);
+    } catch (err) {
+      if (isAuthError(err)) onError(err);
+      else setError(errorMessage(err, fallback));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    const key = apiKey.trim();
+    if (key === '') return setError('API 키를 입력해 주세요.');
+    void save(key, 'Gemini API 키를 저장했습니다.', 'API 키 저장에 실패했습니다.');
+  }
+
+  function handleRemove() {
+    if (saving) return;
+    if (!window.confirm('Gemini 연동을 해제할까요?\n저장된 API 키가 삭제되고 AI 채팅을 사용할 수 없게 됩니다.')) return;
+    void save('', 'Gemini 연동을 해제했습니다.', '연동 해제에 실패했습니다.');
+  }
+
+  return (
+    <section className={cardClass}>
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <h3 className="flex min-w-0 items-center gap-1.5 font-semibold text-ink">
+          <AiIcon className="size-4 shrink-0 text-accent-500" />
+          Gemini AI 채팅
+        </h3>
+        <span
+          className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+            hasGeminiKey ? 'bg-emerald-100 text-emerald-700' : 'bg-stone-200 text-stone-600'
+          }`}
+        >
+          {hasGeminiKey ? '연동됨' : '미설정'}
+        </span>
+      </div>
+      <p className="mb-3 text-xs leading-relaxed text-stone-400">
+        저장한 API 키는 다시 표시되지 않습니다. AI 채팅을 사용하면 질문과 모임 기록이 Google Gemini API로 전송됩니다.
+      </p>
+      <form onSubmit={handleSubmit} noValidate className="flex min-w-0 gap-2">
+        <input
+          type="password"
+          value={apiKey}
+          maxLength={200}
+          onChange={(e) => setApiKey(e.target.value)}
+          autoComplete="new-password"
+          placeholder="AIza..."
+          aria-label="Gemini API 키"
+          className={inputClass}
+          disabled={saving}
+        />
+        <button type="submit" disabled={saving || apiKey.trim() === ''} className={`${primaryButton} shrink-0`}>
+          {saving ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : <Save className="size-4" aria-hidden="true" />}
+          저장
+        </button>
+      </form>
+      {error && (
+        <p className="mt-2.5 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600" role="alert">
+          {error}
+        </p>
+      )}
+      {hasGeminiKey && (
+        <div className="mt-2.5 flex justify-end">
+          <button
+            type="button"
+            onClick={handleRemove}
+            disabled={saving}
+            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 disabled:opacity-60"
+          >
+            <Trash2 className="size-3.5" aria-hidden="true" />
+            연동 해제
+          </button>
+        </div>
       )}
     </section>
   );

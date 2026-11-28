@@ -70,9 +70,12 @@ export type SessionData =
       appTitle: string;
       me: Me;
       members: Member[];
+      hasGeminiKey: boolean;
     };
 
 export type AuthenticatedSession = Extract<SessionData, { authenticated: true }>;
+
+export type ChatMessage = { role: 'user' | 'model'; text: string };
 
 export interface GatheringInput {
   metAt: string;

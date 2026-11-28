@@ -17,6 +17,8 @@ import {
   X,
 } from 'lucide-react';
 import { ApiError, getGatherings, getSession, logout } from './api';
+import AiChatModal from './components/AiChatModal';
+import AiIcon from './components/AiIcon';
 import FeedbackModal from './components/FeedbackModal';
 import GatheringCard from './components/GatheringCard';
 import GatheringDetailModal from './components/GatheringDetailModal';
@@ -60,6 +62,8 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [membersOpen, setMembersOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'account' | 'admin'>('account');
 
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastSeq = useRef(0);
@@ -80,6 +84,7 @@ export default function App() {
     setSettingsOpen(false);
     setFeedbackOpen(false);
     setMembersOpen(false);
+    setAiOpen(false);
     setSearch('');
     setAttendeeFilter(null);
   }, []);
@@ -154,7 +159,7 @@ export default function App() {
   }, [sessionMemberId, loadGatherings]);
 
   // ---- 모달이 열려 있으면 배경 스크롤 잠금 ----
-  const anyModalOpen = detailId !== null || form !== null || settingsOpen || feedbackOpen || membersOpen;
+  const anyModalOpen = detailId !== null || form !== null || settingsOpen || feedbackOpen || membersOpen || aiOpen;
   useEffect(() => {
     if (!anyModalOpen) return;
     const prev = document.body.style.overflow;
@@ -225,6 +230,11 @@ export default function App() {
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
   const closeFeedback = useCallback(() => setFeedbackOpen(false), []);
   const closeMembers = useCallback(() => setMembersOpen(false), []);
+  const closeAi = useCallback(() => setAiOpen(false), []);
+
+  const handleGeminiKeyChange = useCallback((hasGeminiKey: boolean) => {
+    setSession((prev) => (prev ? { ...prev, hasGeminiKey } : prev));
+  }, []);
 
   const refreshMembers = useCallback(async () => {
     try {
@@ -316,16 +326,25 @@ export default function App() {
     <div className="min-h-dvh bg-paper">
       {/* 상단 헤더 */}
       <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-paper/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-5xl items-center gap-1.5 px-4 py-3 sm:gap-2 sm:px-6">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <BookHeart className="size-6 shrink-0 text-accent-500" aria-hidden="true" />
-            <h1 className="truncate text-lg font-bold tracking-tight text-ink">{appTitle}</h1>
+        <div className="mx-auto flex max-w-5xl items-center gap-1 px-3 py-3 min-[400px]:gap-1.5 min-[400px]:px-4 sm:gap-2 sm:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 min-[400px]:gap-2">
+            <BookHeart className="size-5 shrink-0 text-accent-500 min-[400px]:size-6" aria-hidden="true" />
+            <h1 className="truncate text-base font-bold tracking-tight text-ink min-[400px]:text-lg">{appTitle}</h1>
           </div>
-          <span className="hidden max-w-[8rem] shrink-0 items-center gap-1 truncate rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-stone-600 ring-1 ring-stone-200 min-[440px]:inline-flex">
+          <span className="hidden max-w-[8rem] shrink-0 items-center gap-1 truncate rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-stone-600 ring-1 ring-stone-200 min-[520px]:inline-flex">
             <UserRound className="size-3.5 shrink-0 text-accent-500" aria-hidden="true" />
             <span className="truncate">{session.me.name}</span>
           </span>
           <div className="flex shrink-0 items-center">
+            <button
+              type="button"
+              onClick={() => setAiOpen(true)}
+              className="flex size-8 shrink-0 items-center justify-center rounded-full text-stone-600 transition hover:bg-stone-200/60 min-[400px]:size-9"
+              aria-label="AI 채팅"
+              title="AI 모임 비서"
+            >
+              <AiIcon className="size-5" />
+            </button>
             <button
               type="button"
               onClick={() => setMembersOpen(true)}
@@ -337,7 +356,10 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setSettingsOpen(true)}
+              onClick={() => {
+                setSettingsTab('account');
+                setSettingsOpen(true);
+              }}
               className="flex size-8 shrink-0 items-center justify-center rounded-full text-stone-600 transition hover:bg-stone-200/60 min-[400px]:size-9"
               aria-label="설정"
               title="설정"
@@ -366,7 +388,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setForm({ mode: 'create' })}
-            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-accent-500 py-2 pr-3.5 pl-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-accent-600"
+            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-accent-500 py-2 pr-2.5 pl-2 text-sm font-semibold text-white shadow-sm transition hover:bg-accent-600 min-[400px]:pr-3.5 min-[400px]:pl-2.5"
             aria-label="새 모임 기록"
           >
             <Plus className="size-4" aria-hidden="true" />
@@ -561,8 +583,11 @@ export default function App() {
           me={session.me}
           appTitle={appTitle}
           members={session.members}
+          hasGeminiKey={session.hasGeminiKey}
+          initialTab={settingsTab}
           onClose={closeSettings}
           onAppTitleChange={setAppTitle}
+          onGeminiKeyChange={handleGeminiKeyChange}
           onMembersChanged={refreshMembers}
           onToast={showToast}
           onError={handleError}
@@ -583,6 +608,20 @@ export default function App() {
             setAttendeeFilter(name);
             closeMembers();
           }}
+        />
+      )}
+
+      {aiOpen && (
+        <AiChatModal
+          hasGeminiKey={session.hasGeminiKey}
+          isAdmin={session.me.isAdmin}
+          onClose={closeAi}
+          onOpenSettings={() => {
+            setAiOpen(false);
+            setSettingsTab('admin');
+            setSettingsOpen(true);
+          }}
+          onError={handleError}
         />
       )}
 

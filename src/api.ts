@@ -2,6 +2,7 @@
 // 상대 경로를 사용해 웹 루트(/)와 하위 폴더(/get-together/) 배포 모두 호환한다.
 import { createOptimizedThumb } from './imageUtils';
 import type {
+  ChatMessage,
   Feedback,
   FeedbackStatus,
   Gathering,
@@ -208,6 +209,21 @@ export async function updateFeedbackStatus(
 ): Promise<Feedback> {
   const data = await request<{ ok: true; feedback: Feedback }>('update_feedback_status', { id, status, ...options });
   return data.feedback;
+}
+
+// ---------------------------------------------------------------------------
+// AI 채팅
+// ---------------------------------------------------------------------------
+
+/** 관리자 전용. 빈 문자열을 보내면 연동을 해제한다. 저장 후의 `hasGeminiKey`를 반환한다. */
+export async function updateGeminiKey(apiKey: string): Promise<boolean> {
+  const data = await request<{ ok: true; hasGeminiKey: boolean }>('update_gemini_key', { apiKey });
+  return data.hasGeminiKey;
+}
+
+export async function sendAiChat(messages: ChatMessage[]): Promise<string> {
+  const data = await request<{ ok: true; reply: string }>('ai_chat', { messages });
+  return data.reply;
 }
 
 // ---------------------------------------------------------------------------
