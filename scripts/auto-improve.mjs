@@ -298,7 +298,7 @@ function buildPlanPrompt(feedback) {
 설명이나 마크다운 코드블록 없이 순수 JSON 객체 하나만 출력하세요.
 {
   "decision": "safe" | "critical" | "reject",
-  "reason": "한국어 사유(1~2문장)",
+  "reason": "개발자가 아닌 사람도 바로 이해할 수 있는 쉬운 한국어 설명(1~2문장, 해요체)",
   "model": "sonnet" | "opus",
   "plan": "claude -p에 전달할 구체적 수정 계획(파일 경로와 변경 내용 명시)",
   "commitTitle": "Update src/: 핵심 변경 요약",
@@ -306,6 +306,14 @@ function buildPlanPrompt(feedback) {
 }
 - model은 기본 "sonnet", 구조·로직 변경이 명백히 복잡한 작업만 "opus"를 사용하세요.
 - decision이 "safe"가 아니면 plan, commitTitle, commitBullets는 비워도 됩니다.
+
+## reason 작성 규칙 (반드시 지킬 것)
+- reason은 개발자가 아닌 모임 친구들이 앱 화면의 'AI 처리 결과'에서 직접 읽는 설명입니다.
+- 'src/', 'API', 'DB', '세션', '컴포넌트', '모달', '커밋' 같은 개발 전문용어와 파일명·코드명을 쓰지 마세요.
+- 누구나 쉽게 이해할 수 있는 일상적인 한국어로, 1~2문장의 부드러운 해요체로 작성하세요.
+- "safe"이면 무엇이 어떻게 편리해졌는지 쉬운 말로 설명하세요. (예: "모임 목록을 월별로 나눠 보여줘서 원하는 모임을 더 쉽게 찾을 수 있어요.")
+- "critical" 또는 "reject"이면 왜 관리자가 직접 확인해야 하는지 쉬운 말로 설명하세요. (예: "로그인 방식이 바뀌는 일이라 안전을 위해 관리자가 직접 확인해야 해요.")
+- 위 규칙은 reason에만 적용됩니다. plan, commitTitle, commitBullets에는 파일 경로와 기술 용어를 정확히 적으세요.
 
 <<USER_REQUEST_DATA>>
 ${requestData}
@@ -474,20 +482,21 @@ async function processFeedback(feedback) {
 
     const plan = await requestPlan(feedback);
     if (!plan) {
-      await updateFeedbackStatus(id, 'needs_review', 'AI 판별 응답을 해석하지 못해 관리자 검토로 보류했습니다.');
+      await updateFeedbackStatus(id, 'needs_review', 'AI가 요청을 제대로 판단하지 못했어요. 관리자가 직접 확인할게요.');
       return true;
     }
     log(`#${id} 판별: ${plan.decision} - ${plan.reason}`);
     if (plan.decision === 'reject') {
-      await updateFeedbackStatus(id, 'rejected', plan.reason || '자동 심사에서 반려되었습니다.');
+      await updateFeedbackStatus(id, 'rejected', plan.reason || 'AI가 확인한 결과 이번 요청은 반영하기 어려워요.');
       return true;
     }
     if (plan.decision !== 'safe' || !plan.plan) {
-      const note = plan.decision === 'safe' ? '수정 계획이 없어 관리자 검토로 보류했습니다.' : plan.reason;
-      await updateFeedbackStatus(id, 'needs_review', note || '관리자 검토가 필요한 요청입니다.');
+      const note =
+        plan.decision === 'safe' ? 'AI가 어떻게 고칠지 정하지 못했어요. 관리자가 직접 확인할게요.' : plan.reason;
+      await updateFeedbackStatus(id, 'needs_review', note || '관리자가 직접 확인해야 하는 요청이에요.');
       return true;
     }
-    summary = plan.reason || '개선 요청을 반영했습니다.';
+    summary = plan.reason || '요청하신 내용을 앱에 반영했어요.';
 
     // 판별 중에 생긴 로컬 변경은 롤백으로 지워지면 안 되므로 다시 확인한다.
     if (!(await isTreeClean())) {
@@ -508,7 +517,11 @@ async function processFeedback(feedback) {
       if (headMoved) throw new Error('수정 중 HEAD가 변경되었습니다.');
       await rollbackTree();
       modifying = false;
-      await updateFeedbackStatus(id, 'needs_review', '허용 범위(src/) 외 변경이 감지되어 관리자 검토로 보류했습니다.');
+      await updateFeedbackStatus(
+        id,
+        'needs_review',
+        'AI가 자동으로 고칠 수 있는 범위 안에서 처리하지 못했어요. 관리자가 직접 확인할게요.',
+      );
       return true;
     }
     log(`#${id} 변경 파일: ${files.join(', ')}`);
@@ -523,7 +536,11 @@ async function processFeedback(feedback) {
       log(`#${id} 빌드 실패:\n${tail(`${build.stdout}\n${build.stderr}`)}`);
       await rollbackTree();
       modifying = false;
-      await updateFeedbackStatus(id, 'needs_review', '자동 수정 후 빌드 검증에 실패해 관리자 검토로 보류했습니다.');
+      await updateFeedbackStatus(
+        id,
+        'needs_review',
+        'AI가 고친 내용이 자동 점검을 통과하지 못해 적용하지 않았어요. 관리자가 직접 확인할게요.',
+      );
       return true;
     }
 
@@ -574,13 +591,13 @@ async function processFeedback(feedback) {
     }
 
     let status = 'needs_review';
-    let note = '자동 처리 중 오류가 발생해 관리자 검토로 보류했습니다.';
+    let note = '자동으로 처리하던 중 문제가 생겼어요. 관리자가 직접 확인할게요.';
     if (deployed) {
       // 배포까지 끝나고 상태 기록만 실패한 경우
       status = 'done';
       note = summary;
     } else if (pushed) {
-      note = '커밋·푸시는 완료되었으나 NAS 배포를 확인하지 못해 관리자 검토로 보류했습니다.';
+      note = '고친 내용은 저장했지만 앱에 적용됐는지 확인하지 못했어요. 관리자가 직접 확인할게요.';
     }
     try {
       await updateFeedbackStatus(id, status, note, pushed ? commitSha : '');
