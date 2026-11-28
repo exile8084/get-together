@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.dev-data/
+public/api/data/*.db
+public/api/data/*.db-*
+public/api/data/secret.php
+public/api/data/uploads/
