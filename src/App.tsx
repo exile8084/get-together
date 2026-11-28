@@ -13,6 +13,7 @@ import {
   Search,
   Settings,
   UserRound,
+  Users,
   X,
 } from 'lucide-react';
 import { ApiError, getGatherings, getSession, logout } from './api';
@@ -21,6 +22,7 @@ import GatheringCard from './components/GatheringCard';
 import GatheringDetailModal from './components/GatheringDetailModal';
 import GatheringFormModal from './components/GatheringFormModal';
 import LoginView from './components/LoginView';
+import MemberListModal from './components/MemberListModal';
 import SettingsModal from './components/SettingsModal';
 import type { AuthenticatedSession, Gathering } from './types';
 
@@ -57,6 +59,7 @@ export default function App() {
   const [form, setForm] = useState<FormState>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [membersOpen, setMembersOpen] = useState(false);
 
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastSeq = useRef(0);
@@ -76,6 +79,7 @@ export default function App() {
     setForm(null);
     setSettingsOpen(false);
     setFeedbackOpen(false);
+    setMembersOpen(false);
     setSearch('');
     setAttendeeFilter(null);
   }, []);
@@ -150,7 +154,7 @@ export default function App() {
   }, [sessionMemberId, loadGatherings]);
 
   // ---- 모달이 열려 있으면 배경 스크롤 잠금 ----
-  const anyModalOpen = detailId !== null || form !== null || settingsOpen || feedbackOpen;
+  const anyModalOpen = detailId !== null || form !== null || settingsOpen || feedbackOpen || membersOpen;
   useEffect(() => {
     if (!anyModalOpen) return;
     const prev = document.body.style.overflow;
@@ -220,6 +224,7 @@ export default function App() {
   const closeDetail = useCallback(() => setDetailId(null), []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
   const closeFeedback = useCallback(() => setFeedbackOpen(false), []);
+  const closeMembers = useCallback(() => setMembersOpen(false), []);
 
   const refreshMembers = useCallback(async () => {
     try {
@@ -321,6 +326,15 @@ export default function App() {
             <span className="truncate">{session.me.name}</span>
           </span>
           <div className="flex shrink-0 items-center">
+            <button
+              type="button"
+              onClick={() => setMembersOpen(true)}
+              className="flex size-8 shrink-0 items-center justify-center rounded-full text-stone-600 transition hover:bg-stone-200/60 min-[400px]:size-9"
+              aria-label="멤버 명단"
+              title="멤버 명단"
+            >
+              <Users className="size-5" />
+            </button>
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
@@ -557,6 +571,19 @@ export default function App() {
 
       {feedbackOpen && (
         <FeedbackModal me={session.me} onClose={closeFeedback} onToast={showToast} onError={handleError} />
+      )}
+
+      {membersOpen && (
+        <MemberListModal
+          me={session.me}
+          members={session.members}
+          gatherings={gatherings}
+          onClose={closeMembers}
+          onSelectMember={(name) => {
+            setAttendeeFilter(name);
+            closeMembers();
+          }}
+        />
       )}
 
       {toastLayer}
