@@ -1,0 +1,1397 @@
+<?php
+// get-together 운영용 API (PHP 7.4+ / PDO_SQLite, 32비트 i686 호환)
+// 라우팅: index.php?action=... (dev-server.mjs와 API 계약 동일 유지)
+
+const TOKEN_TTL = 10368000; // 120일
+const COOKIE_NAME = 'gt_token';
+const MAX_JSON_BYTES = 1048576; // 1MB
+const MAX_ORIGINAL_BYTES = 26214400; // 25MB
+const MAX_THUMB_BYTES = 2097152; // 2MB
+const MAX_UPLOAD_BODY_BYTES = 29360128; // 28MB (원본 + 썸네일 + 여유분)
+const MAX_INT_ID = 2147483647;
+const DEFAULT_APP_TITLE = '우리들의 모임';
+const DEFAULT_ADMIN_NAME = '관리자';
+const DEFAULT_ADMIN_PASSWORD = 'admin1234';
+
+const IMAGE_TYPES = [
+    'image/jpeg' => 'jpg',
+    'image/png' => 'png',
+    'image/webp' => 'webp',
+    'image/gif' => 'gif',
+    'image/heic' => 'heic',
+    'image/heif' => 'heif',
+];
+const ALLOWED_NAME_EXTS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif'];
+
+// 기존 DB에 누락된 컬럼을 추가할 때 사용하는 정의 (PRIMARY KEY / UNIQUE 컬럼 제외)
+const MIGRATION_COLUMNS = [
+    'settings' => [
+        'value' => "TEXT NOT NULL DEFAULT ''",
+    ],
+    'members' => [
+        'password_hash' => "TEXT NOT NULL DEFAULT ''",
+        'is_admin' => 'INTEGER NOT NULL DEFAULT 0',
+        'is_active' => 'INTEGER NOT NULL DEFAULT 1',
+        'created_at' => "TEXT NOT NULL DEFAULT ''",
+    ],
+    'gatherings' => [
+        'met_at' => "TEXT NOT NULL DEFAULT ''",
+        'place' => "TEXT NOT NULL DEFAULT ''",
+        'title' => "TEXT NOT NULL DEFAULT ''",
+        'memo' => "TEXT NOT NULL DEFAULT ''",
+        'attendees_json' => "TEXT NOT NULL DEFAULT '[]'",
+        'menus_json' => "TEXT NOT NULL DEFAULT '[]'",
+        'created_by' => 'INTEGER',
+        'created_by_name' => "TEXT NOT NULL DEFAULT ''",
+        'updated_by' => 'INTEGER',
+        'updated_by_name' => "TEXT NOT NULL DEFAULT ''",
+        'created_at' => "TEXT NOT NULL DEFAULT ''",
+        'updated_at' => "TEXT NOT NULL DEFAULT ''",
+    ],
+    'photos' => [
+        'gathering_id' => 'INTEGER NOT NULL DEFAULT 0',
+        'original_name' => "TEXT NOT NULL DEFAULT ''",
+        'mime_type' => "TEXT NOT NULL DEFAULT ''",
+        'ext' => "TEXT NOT NULL DEFAULT ''",
+        'file_size' => 'INTEGER NOT NULL DEFAULT 0',
+        'has_thumb' => 'INTEGER NOT NULL DEFAULT 0',
+        'width' => 'INTEGER NOT NULL DEFAULT 0',
+        'height' => 'INTEGER NOT NULL DEFAULT 0',
+        'caption' => "TEXT NOT NULL DEFAULT ''",
+        'sort_order' => 'INTEGER NOT NULL DEFAULT 0',
+        'uploaded_by' => 'INTEGER',
+        'uploaded_by_name' => "TEXT NOT NULL DEFAULT ''",
+        'created_at' => "TEXT NOT NULL DEFAULT ''",
+    ],
+];
+
+define('DATA_DIR', __DIR__ . '/data');
+define('UPLOAD_DIR', DATA_DIR . '/uploads');
+define('ORIGINAL_DIR', UPLOAD_DIR . '/originals');
+define('THUMB_DIR', UPLOAD_DIR . '/thumbs');
+define('DB_PATH', DATA_DIR . '/get-together.db');
+define('SECRET_PATH', DATA_DIR . '/secret.php');
+
+class ApiError extends Exception
+{
+    public $status;
+
+    public function __construct($status, $message)
+    {
+        parent::__construct($message);
+        $this->status = (int)$status;
+    }
+}
+
+function fail($status, $message)
+{
+    throw new ApiError($status, $message);
+}
+
+function send_json($status, $data)
+{
+    http_response_code($status);
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    header('X-Content-Type-Options: nosniff');
+    echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
+function now_iso()
+{
+    return gmdate('Y-m-d\TH:i:s\Z');
+}
+
+// ---------------------------------------------------------------------------
+// 저장소 디렉토리
+// ---------------------------------------------------------------------------
+
+function ensure_dir($dir)
+{
+    if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
+        throw new RuntimeException('디렉토리를 만들 수 없습니다: ' . $dir);
+    }
+}
+
+function deny_web_access($dir)
+{
+    $htaccess = $dir . '/.htaccess';
+    if (!is_file($htaccess)) {
+        @file_put_contents(
+            $htaccess,
+            "<IfModule mod_authz_core.c>\n    Require all denied\n</IfModule>\n" .
+            "<IfModule !mod_authz_core.c>\n    Deny from all\n</IfModule>\n"
+        );
+    }
+    $index = $dir . '/index.php';
+    if (!is_file($index)) {
+        @file_put_contents($index, "<?php\nhttp_response_code(403);\nexit;\n");
+    }
+}
+
+function ensure_storage()
+{
+    foreach ([DATA_DIR, UPLOAD_DIR, ORIGINAL_DIR, THUMB_DIR] as $dir) {
+        ensure_dir($dir);
+    }
+    deny_web_access(DATA_DIR);
+    deny_web_access(UPLOAD_DIR);
+}
+
+function app_secret()
+{
+    static $secret = null;
+    if ($secret !== null) {
+        return $secret;
+    }
+    if (is_file(SECRET_PATH)) {
+        $value = include SECRET_PATH;
+        if (is_string($value) && strlen($value) >= 32) {
+            $secret = $value;
+            return $secret;
+        }
+    }
+    $fp = fopen(SECRET_PATH, 'c+');
+    if (!$fp) {
+        throw new RuntimeException('비밀키 파일을 만들 수 없습니다.');
+    }
+    flock($fp, LOCK_EX);
+    $existing = stream_get_contents($fp);
+    if (is_string($existing) && preg_match("/'([a-f0-9]{64})'/", $existing, $m)) {
+        $secret = $m[1];
+    } else {
+        $secret = bin2hex(random_bytes(32));
+        ftruncate($fp, 0);
+        rewind($fp);
+        fwrite($fp, "<?php\nreturn '" . $secret . "';\n");
+        fflush($fp);
+    }
+    flock($fp, LOCK_UN);
+    fclose($fp);
+    return $secret;
+}
+
+// ---------------------------------------------------------------------------
+// DB
+// ---------------------------------------------------------------------------
+
+function db()
+{
+    static $pdo = null;
+    if ($pdo !== null) {
+        return $pdo;
+    }
+    ensure_storage();
+    $pdo = new PDO('sqlite:' . DB_PATH);
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+    $pdo->setAttribute(PDO::ATTR_TIMEOUT, 10);
+    $pdo->exec('PRAGMA busy_timeout = 10000');
+    init_schema($pdo);
+    return $pdo;
+}
+
+function transaction(callable $fn)
+{
+    $pdo = db();
+    $pdo->exec('BEGIN IMMEDIATE');
+    try {
+        $result = $fn($pdo);
+        $pdo->exec('COMMIT');
+        return $result;
+    } catch (Throwable $e) {
+        try {
+            $pdo->exec('ROLLBACK');
+        } catch (Throwable $ignored) {
+        }
+        throw $e;
+    }
+}
+
+function db_one($sql, $params = [])
+{
+    $stmt = db()->prepare($sql);
+    $stmt->execute($params);
+    $row = $stmt->fetch();
+    return $row === false ? null : $row;
+}
+
+function db_all($sql, $params = [])
+{
+    $stmt = db()->prepare($sql);
+    $stmt->execute($params);
+    return $stmt->fetchAll();
+}
+
+function db_run($sql, $params = [])
+{
+    $stmt = db()->prepare($sql);
+    $stmt->execute($params);
+    return $stmt->rowCount();
+}
+
+function missing_columns(PDO $pdo)
+{
+    $missing = [];
+    foreach (MIGRATION_COLUMNS as $table => $columns) {
+        $existing = [];
+        foreach ($pdo->query('PRAGMA table_info(' . $table . ')')->fetchAll() as $row) {
+            $existing[$row['name']] = true;
+        }
+        foreach ($columns as $name => $definition) {
+            if (!isset($existing[$name])) {
+                $missing[] = [$table, $name, $definition];
+            }
+        }
+    }
+    return $missing;
+}
+
+function init_schema(PDO $pdo)
+{
+    $pdo->exec('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+    $pdo->exec('CREATE TABLE IF NOT EXISTS members (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        is_admin INTEGER NOT NULL DEFAULT 0,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL
+    )');
+    $pdo->exec("CREATE TABLE IF NOT EXISTS gatherings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        met_at TEXT NOT NULL,
+        place TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        memo TEXT NOT NULL DEFAULT '',
+        attendees_json TEXT NOT NULL DEFAULT '[]',
+        menus_json TEXT NOT NULL DEFAULT '[]',
+        created_by INTEGER,
+        created_by_name TEXT NOT NULL DEFAULT '',
+        updated_by INTEGER,
+        updated_by_name TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS photos (
+        id TEXT PRIMARY KEY,
+        gathering_id INTEGER NOT NULL,
+        original_name TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        ext TEXT NOT NULL,
+        file_size INTEGER NOT NULL,
+        has_thumb INTEGER NOT NULL DEFAULT 0,
+        width INTEGER NOT NULL DEFAULT 0,
+        height INTEGER NOT NULL DEFAULT 0,
+        caption TEXT NOT NULL DEFAULT '',
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        uploaded_by INTEGER,
+        uploaded_by_name TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+    )");
+
+    // 누락 컬럼 추가: 트랜잭션 밖에서 확인 후, 트랜잭션 안에서 다시 확인한다.
+    if (count(missing_columns($pdo)) > 0) {
+        transaction(function (PDO $pdo) {
+            foreach (missing_columns($pdo) as $col) {
+                $pdo->exec('ALTER TABLE ' . $col[0] . ' ADD COLUMN ' . $col[1] . ' ' . $col[2]);
+            }
+        });
+    }
+
+    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_gatherings_met_at ON gatherings(met_at DESC, id DESC)');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_photos_gathering ON photos(gathering_id, sort_order, created_at)');
+
+    $title = $pdo->query("SELECT value FROM settings WHERE key = 'app_title'")->fetch();
+    if ($title === false) {
+        transaction(function (PDO $pdo) {
+            $stmt = $pdo->prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('app_title', ?)");
+            $stmt->execute([DEFAULT_APP_TITLE]);
+        });
+    }
+
+    if ((int)$pdo->query('SELECT COUNT(*) FROM members')->fetchColumn() === 0) {
+        $hash = hash_password(DEFAULT_ADMIN_PASSWORD);
+        transaction(function (PDO $pdo) use ($hash) {
+            if ((int)$pdo->query('SELECT COUNT(*) FROM members')->fetchColumn() !== 0) {
+                return;
+            }
+            $stmt = $pdo->prepare('INSERT INTO members (name, password_hash, is_admin, is_active, created_at) VALUES (?, ?, 1, 1, ?)');
+            $stmt->execute([DEFAULT_ADMIN_NAME, $hash, now_iso()]);
+        });
+    }
+}
+
+function app_title()
+{
+    $row = db_one("SELECT value FROM settings WHERE key = 'app_title'");
+    return $row ? (string)$row['value'] : DEFAULT_APP_TITLE;
+}
+
+// ---------------------------------------------------------------------------
+// 입력 검증
+// ---------------------------------------------------------------------------
+
+function ulen($s)
+{
+    $n = preg_match_all('/./us', $s);
+    return $n === false ? -1 : (int)$n;
+}
+
+function is_utf8_string($v)
+{
+    return is_string($v) && preg_match('//u', $v) === 1;
+}
+
+function trim_text($s)
+{
+    $ws = '[\x{0009}-\x{000D}\x{0020}\x{00A0}\x{3000}\x{FEFF}]';
+    return preg_replace('/^' . $ws . '+|' . $ws . '+\z/u', '', $s);
+}
+
+function input_value($data, $key)
+{
+    return array_key_exists($key, $data) ? $data[$key] : null;
+}
+
+function has_input($data, $key)
+{
+    return input_value($data, $key) !== null;
+}
+
+function read_text($data, $key, $label, $min, $max)
+{
+    $v = input_value($data, $key);
+    if ($v === null) {
+        $v = '';
+    }
+    if (!is_utf8_string($v)) {
+        fail(400, $label . ' 형식이 올바르지 않습니다.');
+    }
+    $v = trim_text($v);
+    $len = ulen($v);
+    if ($len < $min) {
+        fail(400, $label . '을(를) 입력해 주세요.');
+    }
+    if ($len > $max) {
+        fail(400, $label . '은(는) ' . $max . '자 이하로 입력해 주세요.');
+    }
+    return $v;
+}
+
+function read_list($data, $key, $label, $maxLen, $maxCount)
+{
+    $v = input_value($data, $key);
+    if ($v === null) {
+        return [];
+    }
+    if (!is_array($v)) {
+        fail(400, $label . ' 형식이 올바르지 않습니다.');
+    }
+    $out = [];
+    $seen = [];
+    foreach ($v as $item) {
+        if (!is_utf8_string($item)) {
+            fail(400, $label . ' 형식이 올바르지 않습니다.');
+        }
+        $item = trim_text($item);
+        if ($item === '') {
+            continue;
+        }
+        if (ulen($item) > $maxLen) {
+            fail(400, $label . ' 항목은 ' . $maxLen . '자 이하로 입력해 주세요.');
+        }
+        if (isset($seen[$item])) {
+            continue;
+        }
+        $seen[$item] = true;
+        $out[] = $item;
+    }
+    if (count($out) > $maxCount) {
+        fail(400, $label . '은(는) 최대 ' . $maxCount . '개까지 입력할 수 있습니다.');
+    }
+    return $out;
+}
+
+function read_met_at($data)
+{
+    $v = input_value($data, 'metAt');
+    if ($v === null) {
+        $v = '';
+    }
+    if (!is_utf8_string($v)) {
+        fail(400, '모임 날짜 형식이 올바르지 않습니다.');
+    }
+    $v = trim_text($v);
+    if ($v === '') {
+        fail(400, '모임 날짜를 입력해 주세요.');
+    }
+    if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?\z/', $v, $m)) {
+        fail(400, '모임 날짜 형식이 올바르지 않습니다.');
+    }
+    $year = (int)$m[1];
+    $month = (int)$m[2];
+    $day = (int)$m[3];
+    if ($year < 1900 || $year > 2999 || !checkdate($month, $day, $year)) {
+        fail(400, '모임 날짜 형식이 올바르지 않습니다.');
+    }
+    if (isset($m[4]) && ((int)$m[4] > 23 || (int)$m[5] > 59)) {
+        fail(400, '모임 날짜 형식이 올바르지 않습니다.');
+    }
+    return $v;
+}
+
+function read_id($v)
+{
+    $n = 0;
+    if (is_int($v)) {
+        $n = $v;
+    } elseif (is_float($v) && floor($v) == $v && $v >= 1 && $v <= MAX_INT_ID) {
+        $n = (int)$v;
+    } elseif (is_string($v) && preg_match('/^[1-9][0-9]{0,9}\z/', $v) && (float)$v <= MAX_INT_ID) {
+        $n = (int)$v;
+    }
+    if ($n < 1 || $n > MAX_INT_ID) {
+        fail(400, '잘못된 ID입니다.');
+    }
+    return $n;
+}
+
+function read_bool($data, $key, $default, $label)
+{
+    $v = input_value($data, $key);
+    if ($v === null) {
+        return $default;
+    }
+    if (!is_bool($v)) {
+        fail(400, $label . ' 값이 올바르지 않습니다.');
+    }
+    return $v;
+}
+
+function validate_new_password($pw)
+{
+    if (!is_utf8_string($pw) || $pw === '') {
+        fail(400, '비밀번호를 입력해 주세요.');
+    }
+    if (strpos($pw, "\0") !== false) {
+        fail(400, '비밀번호에 사용할 수 없는 문자가 포함되어 있습니다.');
+    }
+    if (ulen($pw) < 4) {
+        fail(400, '비밀번호는 4자 이상이어야 합니다.');
+    }
+    if (strlen($pw) > 72) {
+        fail(400, '비밀번호는 72바이트 이하여야 합니다.');
+    }
+    return $pw;
+}
+
+function json_body()
+{
+    $raw = file_get_contents('php://input');
+    if (!is_string($raw)) {
+        $raw = '';
+    }
+    if (strlen($raw) > MAX_JSON_BYTES) {
+        fail(413, '요청 본문이 너무 큽니다.');
+    }
+    $decoded = json_decode($raw);
+    if (!is_object($decoded)) {
+        fail(400, '잘못된 요청 형식입니다.');
+    }
+    return get_object_vars($decoded);
+}
+
+// ---------------------------------------------------------------------------
+// 비밀번호 / 인증
+// ---------------------------------------------------------------------------
+
+function hash_password($pw)
+{
+    return password_hash($pw, PASSWORD_BCRYPT);
+}
+
+function verify_password($pw, $hash)
+{
+    return is_string($pw) && $pw !== '' && strlen($pw) <= 72 && password_verify($pw, (string)$hash);
+}
+
+function b64url_encode($bin)
+{
+    return rtrim(strtr(base64_encode($bin), '+/', '-_'), '=');
+}
+
+function b64url_decode($s)
+{
+    if (!preg_match('/^[A-Za-z0-9_-]+\z/', $s)) {
+        return false;
+    }
+    $pad = (4 - strlen($s) % 4) % 4;
+    return base64_decode(strtr($s, '-_', '+/') . str_repeat('=', $pad), true);
+}
+
+function password_version($hash)
+{
+    return substr(hash('sha256', (string)$hash), 0, 12);
+}
+
+function token_signature($payload)
+{
+    return b64url_encode(hash_hmac('sha256', $payload, app_secret(), true));
+}
+
+function make_token($member)
+{
+    $payload = b64url_encode(json_encode([
+        'mid' => (int)$member['id'],
+        'exp' => time() + TOKEN_TTL,
+        'pv' => password_version($member['password_hash']),
+    ]));
+    return $payload . '.' . token_signature($payload);
+}
+
+function is_https()
+{
+    if (!empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off') {
+        return true;
+    }
+    if (isset($_SERVER['SERVER_PORT']) && (int)$_SERVER['SERVER_PORT'] === 443) {
+        return true;
+    }
+    return isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && strtolower((string)$_SERVER['HTTP_X_FORWARDED_PROTO']) === 'https';
+}
+
+function set_auth_cookie($member)
+{
+    setcookie(COOKIE_NAME, make_token($member), [
+        'expires' => time() + TOKEN_TTL,
+        'path' => '/',
+        'secure' => is_https(),
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+}
+
+function clear_auth_cookie()
+{
+    setcookie(COOKIE_NAME, '', [
+        'expires' => time() - 3600,
+        'path' => '/',
+        'secure' => is_https(),
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+}
+
+function normalize_member($row)
+{
+    if (!$row) {
+        return null;
+    }
+    return [
+        'id' => (int)$row['id'],
+        'name' => (string)$row['name'],
+        'password_hash' => (string)$row['password_hash'],
+        'is_admin' => (int)$row['is_admin'],
+        'is_active' => (int)$row['is_active'],
+    ];
+}
+
+function member_by_id($id)
+{
+    return normalize_member(db_one('SELECT id, name, password_hash, is_admin, is_active FROM members WHERE id = ?', [(int)$id]));
+}
+
+function public_member($m)
+{
+    return [
+        'id' => (int)$m['id'],
+        'name' => (string)$m['name'],
+        'isAdmin' => (int)$m['is_admin'] === 1,
+        'isActive' => (int)$m['is_active'] === 1,
+    ];
+}
+
+function current_member()
+{
+    $token = isset($_COOKIE[COOKIE_NAME]) ? $_COOKIE[COOKIE_NAME] : '';
+    if (!is_string($token) || $token === '') {
+        return null;
+    }
+    $parts = explode('.', $token);
+    if (count($parts) !== 2) {
+        return null;
+    }
+    if (!hash_equals(token_signature($parts[0]), $parts[1])) {
+        return null;
+    }
+    $json = b64url_decode($parts[0]);
+    if ($json === false) {
+        return null;
+    }
+    $payload = json_decode($json, true);
+    if (!is_array($payload)) {
+        return null;
+    }
+    $mid = isset($payload['mid']) ? $payload['mid'] : null;
+    $exp = isset($payload['exp']) ? $payload['exp'] : null;
+    $pv = isset($payload['pv']) ? $payload['pv'] : null;
+    if (!is_int($mid) || !is_int($exp) || !is_string($pv)) {
+        return null;
+    }
+    if ($exp < time()) {
+        return null;
+    }
+    $member = member_by_id($mid);
+    if (!$member || $member['is_active'] !== 1) {
+        return null;
+    }
+    if (!hash_equals(password_version($member['password_hash']), $pv)) {
+        return null;
+    }
+    return $member;
+}
+
+function require_member()
+{
+    $member = current_member();
+    if (!$member) {
+        fail(401, '로그인이 필요합니다.');
+    }
+    return $member;
+}
+
+function require_admin()
+{
+    $member = require_member();
+    if ($member['is_admin'] !== 1) {
+        fail(403, '관리자만 사용할 수 있는 기능입니다.');
+    }
+    return $member;
+}
+
+// 다른 활성 멤버가 같은 비밀번호를 사용 중인지 확인한다.
+function password_in_use($pw, $excludeId)
+{
+    $rows = db_all('SELECT id, password_hash FROM members WHERE is_active = 1 AND id <> ? ORDER BY id', [(int)$excludeId]);
+    foreach ($rows as $row) {
+        if (verify_password($pw, $row['password_hash'])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function session_payload($me)
+{
+    if ($me['is_admin'] === 1) {
+        $rows = db_all('SELECT id, name, password_hash, is_admin, is_active FROM members ORDER BY name, id');
+    } else {
+        $rows = db_all('SELECT id, name, password_hash, is_admin, is_active FROM members WHERE is_active = 1 ORDER BY name, id');
+    }
+    $members = [];
+    foreach ($rows as $row) {
+        $members[] = public_member(normalize_member($row));
+    }
+    return [
+        'ok' => true,
+        'authenticated' => true,
+        'appTitle' => app_title(),
+        'me' => [
+            'id' => $me['id'],
+            'name' => $me['name'],
+            'isAdmin' => $me['is_admin'] === 1,
+        ],
+        'members' => $members,
+    ];
+}
+
+// ---------------------------------------------------------------------------
+// 모임 / 사진 직렬화
+// ---------------------------------------------------------------------------
+
+function decode_list($json)
+{
+    $v = json_decode((string)$json, true);
+    if (!is_array($v)) {
+        return [];
+    }
+    $out = [];
+    foreach ($v as $item) {
+        if (is_string($item)) {
+            $out[] = $item;
+        }
+    }
+    return $out;
+}
+
+function encode_list($list)
+{
+    return json_encode(array_values($list), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+}
+
+function photo_out($row)
+{
+    return [
+        'id' => (string)$row['id'],
+        'gatheringId' => (int)$row['gathering_id'],
+        'originalName' => (string)$row['original_name'],
+        'mimeType' => (string)$row['mime_type'],
+        'fileSize' => (int)$row['file_size'],
+        'hasThumb' => (int)$row['has_thumb'] === 1,
+        'width' => (int)$row['width'],
+        'height' => (int)$row['height'],
+        'caption' => (string)$row['caption'],
+        'uploadedByName' => (string)$row['uploaded_by_name'],
+        'createdAt' => (string)$row['created_at'],
+    ];
+}
+
+function gathering_out($row, $photos)
+{
+    return [
+        'id' => (int)$row['id'],
+        'metAt' => (string)$row['met_at'],
+        'place' => (string)$row['place'],
+        'title' => (string)$row['title'],
+        'memo' => (string)$row['memo'],
+        'attendees' => decode_list($row['attendees_json']),
+        'menus' => decode_list($row['menus_json']),
+        'createdByName' => (string)$row['created_by_name'],
+        'updatedByName' => (string)$row['updated_by_name'],
+        'createdAt' => (string)$row['created_at'],
+        'updatedAt' => (string)$row['updated_at'],
+        'photos' => $photos,
+    ];
+}
+
+function fetch_gathering($id)
+{
+    $row = db_one('SELECT * FROM gatherings WHERE id = ?', [(int)$id]);
+    if (!$row) {
+        return null;
+    }
+    $photos = [];
+    foreach (db_all('SELECT * FROM photos WHERE gathering_id = ? ORDER BY sort_order, created_at, id', [(int)$id]) as $p) {
+        $photos[] = photo_out($p);
+    }
+    return gathering_out($row, $photos);
+}
+
+function read_gathering_input($data)
+{
+    return [
+        'met_at' => read_met_at($data),
+        'place' => read_text($data, 'place', '장소', 1, 100),
+        'title' => read_text($data, 'title', '제목', 0, 80),
+        'memo' => read_text($data, 'memo', '메모', 0, 2000),
+        'attendees' => read_list($data, 'attendees', '참석자', 30, 50),
+        'menus' => read_list($data, 'menus', '메뉴', 50, 50),
+    ];
+}
+
+function original_path($id, $ext)
+{
+    return ORIGINAL_DIR . '/' . $id . '.' . $ext;
+}
+
+function thumb_path($id)
+{
+    return THUMB_DIR . '/' . $id . '.jpg';
+}
+
+function remove_photo_files($id, $ext)
+{
+    $orig = original_path($id, $ext);
+    if (is_file($orig)) {
+        @unlink($orig);
+    }
+    $thumb = thumb_path($id);
+    if (is_file($thumb)) {
+        @unlink($thumb);
+    }
+}
+
+// 파일 앞부분(매직 바이트)으로 이미지 MIME 타입을 판별한다.
+function sniff_image_type($head)
+{
+    $head = (string)$head;
+    if (strlen($head) >= 3 && substr($head, 0, 3) === "\xFF\xD8\xFF") {
+        return 'image/jpeg';
+    }
+    if (strlen($head) >= 8 && substr($head, 0, 8) === "\x89PNG\r\n\x1A\n") {
+        return 'image/png';
+    }
+    if (strlen($head) >= 6 && (substr($head, 0, 6) === 'GIF87a' || substr($head, 0, 6) === 'GIF89a')) {
+        return 'image/gif';
+    }
+    if (strlen($head) >= 12 && substr($head, 0, 4) === 'RIFF' && substr($head, 8, 4) === 'WEBP') {
+        return 'image/webp';
+    }
+    if (strlen($head) >= 12 && substr($head, 4, 4) === 'ftyp') {
+        $brand = substr($head, 8, 4);
+        if (in_array($brand, ['heic', 'heix', 'heim', 'heis', 'hevc', 'hevm', 'hevs', 'hevx'], true)) {
+            return 'image/heic';
+        }
+        if (in_array($brand, ['mif1', 'msf1', 'heif'], true)) {
+            return 'image/heif';
+        }
+    }
+    return null;
+}
+
+function read_file_head($path)
+{
+    $head = @file_get_contents($path, false, null, 0, 16);
+    return is_string($head) ? $head : '';
+}
+
+function sanitize_original_name($name, $ext)
+{
+    $name = is_string($name) ? $name : '';
+    if (!is_utf8_string($name)) {
+        $name = '';
+    }
+    $parts = preg_split('/[\/\\\\]/', $name);
+    $name = (string)end($parts);
+    $name = preg_replace('/[\x00-\x1F\x7F]/', '', $name);
+    $name = trim_text($name);
+    if (preg_match('/^.{0,200}/us', $name, $m)) {
+        $name = $m[0];
+    }
+    return $name === '' ? 'photo.' . $ext : $name;
+}
+
+function name_ext_allowed($name)
+{
+    $name = is_string($name) ? $name : '';
+    $dot = strrpos($name, '.');
+    if ($dot === false) {
+        return true;
+    }
+    return in_array(strtolower(substr($name, $dot + 1)), ALLOWED_NAME_EXTS, true);
+}
+
+function read_dimension($v)
+{
+    if (is_string($v) && preg_match('/^\d{1,6}\z/', $v)) {
+        return min((int)$v, 100000);
+    }
+    return 0;
+}
+
+function uploaded_file($key, $label, $required)
+{
+    if (!isset($_FILES[$key])) {
+        if ($required) {
+            fail(400, $label . ' 파일이 필요합니다.');
+        }
+        return null;
+    }
+    $f = $_FILES[$key];
+    if (is_array($f['error'])) {
+        fail(400, $label . ' 파일은 하나만 업로드할 수 있습니다.');
+    }
+    $err = (int)$f['error'];
+    if ($err === UPLOAD_ERR_NO_FILE) {
+        if ($required) {
+            fail(400, $label . ' 파일이 필요합니다.');
+        }
+        return null;
+    }
+    if ($err === UPLOAD_ERR_INI_SIZE || $err === UPLOAD_ERR_FORM_SIZE) {
+        fail(413, '업로드 용량이 너무 큽니다.');
+    }
+    if ($err !== UPLOAD_ERR_OK || !is_uploaded_file($f['tmp_name'])) {
+        fail(400, $label . ' 파일 업로드에 실패했습니다.');
+    }
+    return [
+        'path' => $f['tmp_name'],
+        'name' => (string)$f['name'],
+        'size' => (int)filesize($f['tmp_name']),
+    ];
+}
+
+function etag_matches($etag)
+{
+    $header = isset($_SERVER['HTTP_IF_NONE_MATCH']) ? (string)$_SERVER['HTTP_IF_NONE_MATCH'] : '';
+    if ($header === '') {
+        return false;
+    }
+    foreach (explode(',', $header) as $tag) {
+        $tag = trim($tag);
+        if (strpos($tag, 'W/') === 0) {
+            $tag = substr($tag, 2);
+        }
+        if ($tag === '*' || $tag === $etag) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------------------
+// 액션
+// ---------------------------------------------------------------------------
+
+function action_session()
+{
+    $me = current_member();
+    if (!$me) {
+        return ['ok' => true, 'authenticated' => false, 'appTitle' => app_title()];
+    }
+    return session_payload($me);
+}
+
+function action_login()
+{
+    $data = json_body();
+    $pw = input_value($data, 'password');
+    if (!is_utf8_string($pw) || $pw === '') {
+        fail(400, '비밀번호를 입력해 주세요.');
+    }
+    $found = null;
+    if (strlen($pw) <= 72) {
+        $rows = db_all('SELECT id, name, password_hash, is_admin, is_active FROM members WHERE is_active = 1 ORDER BY id');
+        foreach ($rows as $row) {
+            if (verify_password($pw, $row['password_hash'])) {
+                $found = normalize_member($row);
+                break;
+            }
+        }
+    }
+    if (!$found) {
+        fail(401, '비밀번호가 올바르지 않습니다.');
+    }
+    set_auth_cookie($found);
+    return session_payload($found);
+}
+
+function action_logout()
+{
+    clear_auth_cookie();
+    return ['ok' => true];
+}
+
+function action_gatherings()
+{
+    require_member();
+    $photosByGathering = [];
+    foreach (db_all('SELECT * FROM photos ORDER BY gathering_id, sort_order, created_at, id') as $p) {
+        $gid = (int)$p['gathering_id'];
+        if (!isset($photosByGathering[$gid])) {
+            $photosByGathering[$gid] = [];
+        }
+        $photosByGathering[$gid][] = photo_out($p);
+    }
+    $gatherings = [];
+    foreach (db_all('SELECT * FROM gatherings ORDER BY met_at DESC, id DESC') as $row) {
+        $gid = (int)$row['id'];
+        $gatherings[] = gathering_out($row, isset($photosByGathering[$gid]) ? $photosByGathering[$gid] : []);
+    }
+    return ['ok' => true, 'gatherings' => $gatherings];
+}
+
+function action_create_gathering()
+{
+    $me = require_member();
+    $data = json_body();
+    $input = read_gathering_input($data);
+    $id = transaction(function (PDO $pdo) use ($me, $input) {
+        $now = now_iso();
+        $stmt = $pdo->prepare('INSERT INTO gatherings (met_at, place, title, memo, attendees_json, menus_json, created_by, created_by_name, updated_by, updated_by_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        $stmt->execute([
+            $input['met_at'], $input['place'], $input['title'], $input['memo'],
+            encode_list($input['attendees']), encode_list($input['menus']),
+            $me['id'], $me['name'], $me['id'], $me['name'], $now, $now,
+        ]);
+        return (int)$pdo->lastInsertId();
+    });
+    return ['ok' => true, 'gathering' => fetch_gathering($id)];
+}
+
+function action_update_gathering()
+{
+    $me = require_member();
+    $data = json_body();
+    $id = read_id(input_value($data, 'id'));
+    $input = read_gathering_input($data);
+    transaction(function (PDO $pdo) use ($me, $input, $id) {
+        $stmt = $pdo->prepare('UPDATE gatherings SET met_at = ?, place = ?, title = ?, memo = ?, attendees_json = ?, menus_json = ?, updated_by = ?, updated_by_name = ?, updated_at = ? WHERE id = ?');
+        $stmt->execute([
+            $input['met_at'], $input['place'], $input['title'], $input['memo'],
+            encode_list($input['attendees']), encode_list($input['menus']),
+            $me['id'], $me['name'], now_iso(), $id,
+        ]);
+        if ($stmt->rowCount() === 0) {
+            fail(404, '모임을 찾을 수 없습니다.');
+        }
+    });
+    return ['ok' => true, 'gathering' => fetch_gathering($id)];
+}
+
+function action_delete_gathering()
+{
+    require_member();
+    $data = json_body();
+    $id = read_id(input_value($data, 'id'));
+    $photos = transaction(function (PDO $pdo) use ($id) {
+        $stmt = $pdo->prepare('SELECT id FROM gatherings WHERE id = ?');
+        $stmt->execute([$id]);
+        if ($stmt->fetch() === false) {
+            fail(404, '모임을 찾을 수 없습니다.');
+        }
+        $stmt = $pdo->prepare('SELECT id, ext FROM photos WHERE gathering_id = ?');
+        $stmt->execute([$id]);
+        $photos = $stmt->fetchAll();
+        $pdo->prepare('DELETE FROM photos WHERE gathering_id = ?')->execute([$id]);
+        $pdo->prepare('DELETE FROM gatherings WHERE id = ?')->execute([$id]);
+        return $photos;
+    });
+    foreach ($photos as $p) {
+        remove_photo_files((string)$p['id'], (string)$p['ext']);
+    }
+    return ['ok' => true];
+}
+
+function action_upload_photo()
+{
+    $me = require_member();
+    $contentType = isset($_SERVER['CONTENT_TYPE']) ? (string)$_SERVER['CONTENT_TYPE'] : '';
+    if (stripos($contentType, 'multipart/form-data') !== 0) {
+        fail(400, '잘못된 업로드 요청입니다.');
+    }
+    $contentLength = isset($_SERVER['CONTENT_LENGTH']) ? (float)$_SERVER['CONTENT_LENGTH'] : 0;
+    if ($contentLength > MAX_UPLOAD_BODY_BYTES || (empty($_POST) && empty($_FILES) && $contentLength > 0)) {
+        fail(413, '업로드 용량이 너무 큽니다.');
+    }
+
+    $gatheringId = read_id(isset($_POST['gatheringId']) ? $_POST['gatheringId'] : null);
+    $caption = read_text(['caption' => isset($_POST['caption']) ? $_POST['caption'] : null], 'caption', '사진 설명', 0, 100);
+    $width = read_dimension(isset($_POST['width']) ? $_POST['width'] : null);
+    $height = read_dimension(isset($_POST['height']) ? $_POST['height'] : null);
+
+    $original = uploaded_file('original', '원본 사진', true);
+    $thumb = uploaded_file('thumb', '썸네일', false);
+
+    if ($original['size'] > MAX_ORIGINAL_BYTES) {
+        fail(413, '원본 사진은 25MB 이하만 업로드할 수 있습니다.');
+    }
+    $mime = sniff_image_type(read_file_head($original['path']));
+    if ($mime === null || !array_key_exists($mime, IMAGE_TYPES) || !name_ext_allowed($original['name'])) {
+        fail(400, '지원하지 않는 이미지 형식입니다.');
+    }
+    $ext = IMAGE_TYPES[$mime];
+
+    if ($thumb) {
+        if ($thumb['size'] > MAX_THUMB_BYTES) {
+            fail(413, '썸네일은 2MB 이하만 업로드할 수 있습니다.');
+        }
+        $thumbMime = sniff_image_type(read_file_head($thumb['path']));
+        if ($thumbMime !== 'image/jpeg' && $thumbMime !== 'image/webp') {
+            fail(400, '썸네일은 JPEG 또는 WebP 형식이어야 합니다.');
+        }
+    }
+
+    if (!db_one('SELECT id FROM gatherings WHERE id = ?', [$gatheringId])) {
+        fail(404, '모임을 찾을 수 없습니다.');
+    }
+
+    $id = bin2hex(random_bytes(12));
+    $originalName = sanitize_original_name($original['name'], $ext);
+    if (!move_uploaded_file($original['path'], original_path($id, $ext))) {
+        throw new RuntimeException('원본 사진 저장 실패');
+    }
+    $hasThumb = 0;
+    if ($thumb) {
+        if (!move_uploaded_file($thumb['path'], thumb_path($id))) {
+            remove_photo_files($id, $ext);
+            throw new RuntimeException('썸네일 저장 실패');
+        }
+        $hasThumb = 1;
+    }
+
+    try {
+        transaction(function (PDO $pdo) use ($me, $id, $gatheringId, $originalName, $mime, $ext, $original, $hasThumb, $width, $height, $caption) {
+            $stmt = $pdo->prepare('SELECT id FROM gatherings WHERE id = ?');
+            $stmt->execute([$gatheringId]);
+            if ($stmt->fetch() === false) {
+                fail(404, '모임을 찾을 수 없습니다.');
+            }
+            $stmt = $pdo->prepare('SELECT COALESCE(MAX(sort_order), -1) FROM photos WHERE gathering_id = ?');
+            $stmt->execute([$gatheringId]);
+            $sortOrder = (int)$stmt->fetchColumn() + 1;
+            $stmt = $pdo->prepare('INSERT INTO photos (id, gathering_id, original_name, mime_type, ext, file_size, has_thumb, width, height, caption, sort_order, uploaded_by, uploaded_by_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+            $stmt->execute([
+                $id, $gatheringId, $originalName, $mime, $ext, $original['size'], $hasThumb,
+                $width, $height, $caption, $sortOrder, $me['id'], $me['name'], now_iso(),
+            ]);
+        });
+    } catch (Throwable $e) {
+        remove_photo_files($id, $ext);
+        throw $e;
+    }
+
+    return ['ok' => true, 'photo' => photo_out(db_one('SELECT * FROM photos WHERE id = ?', [$id]))];
+}
+
+function action_delete_photo()
+{
+    require_member();
+    $data = json_body();
+    $id = input_value($data, 'id');
+    if (!is_string($id) || !preg_match('/^[a-f0-9]{24}\z/', $id)) {
+        fail(400, '잘못된 사진 ID입니다.');
+    }
+    $row = transaction(function (PDO $pdo) use ($id) {
+        $stmt = $pdo->prepare('SELECT id, ext FROM photos WHERE id = ?');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch();
+        if ($row === false) {
+            fail(404, '사진을 찾을 수 없습니다.');
+        }
+        $pdo->prepare('DELETE FROM photos WHERE id = ?')->execute([$id]);
+        return $row;
+    });
+    remove_photo_files((string)$row['id'], (string)$row['ext']);
+    return ['ok' => true];
+}
+
+function action_photo()
+{
+    require_member();
+    $id = isset($_GET['id']) ? $_GET['id'] : '';
+    if (!is_string($id) || !preg_match('/^[a-f0-9]{24}\z/', $id)) {
+        fail(400, '잘못된 사진 ID입니다.');
+    }
+    $variant = isset($_GET['variant']) ? $_GET['variant'] : 'original';
+    if ($variant === '') {
+        $variant = 'original';
+    }
+    if ($variant !== 'thumb' && $variant !== 'original') {
+        fail(400, '잘못된 사진 종류입니다.');
+    }
+    $row = db_one('SELECT * FROM photos WHERE id = ?', [$id]);
+    if (!$row) {
+        fail(404, '사진을 찾을 수 없습니다.');
+    }
+
+    $served = 'original';
+    $path = original_path($id, (string)$row['ext']);
+    $type = (string)$row['mime_type'];
+    if ($variant === 'thumb' && (int)$row['has_thumb'] === 1 && is_file(thumb_path($id))) {
+        $served = 'thumb';
+        $path = thumb_path($id);
+        $type = sniff_image_type(read_file_head($path)) === 'image/webp' ? 'image/webp' : 'image/jpeg';
+    }
+    if (!is_file($path)) {
+        fail(404, '사진 파일을 찾을 수 없습니다.');
+    }
+
+    $etag = '"' . $id . '-' . $served . '"';
+    while (ob_get_level() > 0) {
+        ob_end_clean();
+    }
+    header('Cache-Control: private, max-age=604800, immutable');
+    header('ETag: ' . $etag);
+    header('X-Content-Type-Options: nosniff');
+    if (etag_matches($etag)) {
+        http_response_code(304);
+        exit;
+    }
+    http_response_code(200);
+    header('Content-Type: ' . $type);
+    header('Content-Length: ' . (string)filesize($path));
+    if (isset($_GET['download']) && $_GET['download'] === '1') {
+        header("Content-Disposition: attachment; filename*=UTF-8''" . rawurlencode((string)$row['original_name']));
+    }
+    readfile($path);
+    exit;
+}
+
+function action_change_my_password()
+{
+    $me = require_member();
+    $data = json_body();
+    $current = input_value($data, 'currentPassword');
+    if (!is_utf8_string($current) || $current === '') {
+        fail(400, '현재 비밀번호를 입력해 주세요.');
+    }
+    if (!verify_password($current, $me['password_hash'])) {
+        fail(400, '현재 비밀번호가 올바르지 않습니다.');
+    }
+    $newPassword = validate_new_password(input_value($data, 'newPassword'));
+    if (password_in_use($newPassword, $me['id'])) {
+        fail(409, '이미 다른 멤버가 사용 중인 비밀번호입니다.');
+    }
+    $hash = hash_password($newPassword);
+    transaction(function (PDO $pdo) use ($me, $hash) {
+        $pdo->prepare('UPDATE members SET password_hash = ? WHERE id = ?')->execute([$hash, $me['id']]);
+    });
+    set_auth_cookie(member_by_id($me['id']));
+    return ['ok' => true];
+}
+
+function action_update_app_title()
+{
+    require_admin();
+    $data = json_body();
+    $title = read_text($data, 'appTitle', '앱 제목', 1, 30);
+    transaction(function (PDO $pdo) use ($title) {
+        $pdo->prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_title', ?)")->execute([$title]);
+    });
+    return ['ok' => true, 'appTitle' => $title];
+}
+
+function name_taken(PDO $pdo, $name, $excludeId)
+{
+    $stmt = $pdo->prepare('SELECT id FROM members WHERE name = ? AND id <> ?');
+    $stmt->execute([$name, (int)$excludeId]);
+    return $stmt->fetch() !== false;
+}
+
+function action_create_member()
+{
+    require_admin();
+    $data = json_body();
+    $name = read_text($data, 'name', '이름', 1, 30);
+    $password = validate_new_password(input_value($data, 'password'));
+    $isAdmin = read_bool($data, 'isAdmin', false, '관리자 여부');
+    if (name_taken(db(), $name, 0)) {
+        fail(409, '이미 사용 중인 이름입니다.');
+    }
+    if (password_in_use($password, 0)) {
+        fail(409, '이미 다른 멤버가 사용 중인 비밀번호입니다.');
+    }
+    $hash = hash_password($password);
+    $id = transaction(function (PDO $pdo) use ($name, $hash, $isAdmin) {
+        if (name_taken($pdo, $name, 0)) {
+            fail(409, '이미 사용 중인 이름입니다.');
+        }
+        $pdo->prepare('INSERT INTO members (name, password_hash, is_admin, is_active, created_at) VALUES (?, ?, ?, 1, ?)')
+            ->execute([$name, $hash, $isAdmin ? 1 : 0, now_iso()]);
+        return (int)$pdo->lastInsertId();
+    });
+    return ['ok' => true, 'member' => public_member(member_by_id($id))];
+}
+
+function action_update_member()
+{
+    $me = require_admin();
+    $data = json_body();
+    $id = read_id(input_value($data, 'id'));
+    $target = member_by_id($id);
+    if (!$target) {
+        fail(404, '멤버를 찾을 수 없습니다.');
+    }
+    $name = has_input($data, 'name') ? read_text($data, 'name', '이름', 1, 30) : $target['name'];
+    $password = has_input($data, 'password') ? validate_new_password(input_value($data, 'password')) : null;
+    $isAdmin = read_bool($data, 'isAdmin', $target['is_admin'] === 1, '관리자 여부');
+    $isActive = read_bool($data, 'isActive', $target['is_active'] === 1, '활성 여부');
+    if ($name !== $target['name'] && name_taken(db(), $name, $id)) {
+        fail(409, '이미 사용 중인 이름입니다.');
+    }
+    if ($password !== null && password_in_use($password, $id)) {
+        fail(409, '이미 다른 멤버가 사용 중인 비밀번호입니다.');
+    }
+    $hash = $password !== null ? hash_password($password) : null;
+
+    transaction(function (PDO $pdo) use ($id, $name, $hash, $isAdmin, $isActive) {
+        $stmt = $pdo->prepare('SELECT id, name, is_admin, is_active FROM members WHERE id = ?');
+        $stmt->execute([$id]);
+        $cur = $stmt->fetch();
+        if ($cur === false) {
+            fail(404, '멤버를 찾을 수 없습니다.');
+        }
+        if ($name !== (string)$cur['name'] && name_taken($pdo, $name, $id)) {
+            fail(409, '이미 사용 중인 이름입니다.');
+        }
+        if ((int)$cur['is_admin'] === 1 && (int)$cur['is_active'] === 1 && (!$isAdmin || !$isActive)) {
+            $stmt = $pdo->prepare('SELECT COUNT(*) FROM members WHERE is_admin = 1 AND is_active = 1 AND id <> ?');
+            $stmt->execute([$id]);
+            if ((int)$stmt->fetchColumn() === 0) {
+                fail(400, '마지막 활성 관리자는 비활성화하거나 관리자 권한을 해제할 수 없습니다.');
+            }
+        }
+        $pdo->prepare('UPDATE members SET name = ?, is_admin = ?, is_active = ?, password_hash = COALESCE(?, password_hash) WHERE id = ?')
+            ->execute([$name, $isAdmin ? 1 : 0, $isActive ? 1 : 0, $hash, $id]);
+    });
+
+    $updated = member_by_id($id);
+    // 관리자가 본인 비밀번호를 초기화한 경우 현재 세션을 유지하도록 쿠키를 다시 발급한다.
+    if ($updated['id'] === $me['id'] && $updated['is_active'] === 1 && $hash !== null) {
+        set_auth_cookie($updated);
+    }
+    return ['ok' => true, 'member' => public_member($updated)];
+}
+
+function action_delete_member()
+{
+    $me = require_admin();
+    $data = json_body();
+    $id = read_id(input_value($data, 'id'));
+    if ($id === $me['id']) {
+        fail(400, '본인 계정은 삭제할 수 없습니다.');
+    }
+    transaction(function (PDO $pdo) use ($id) {
+        $stmt = $pdo->prepare('SELECT id, is_admin, is_active FROM members WHERE id = ?');
+        $stmt->execute([$id]);
+        $cur = $stmt->fetch();
+        if ($cur === false) {
+            fail(404, '멤버를 찾을 수 없습니다.');
+        }
+        if ((int)$cur['is_admin'] === 1 && (int)$cur['is_active'] === 1) {
+            $stmt = $pdo->prepare('SELECT COUNT(*) FROM members WHERE is_admin = 1 AND is_active = 1 AND id <> ?');
+            $stmt->execute([$id]);
+            if ((int)$stmt->fetchColumn() === 0) {
+                fail(400, '마지막 활성 관리자는 삭제할 수 없습니다.');
+            }
+        }
+        $pdo->prepare('DELETE FROM members WHERE id = ?')->execute([$id]);
+    });
+    return ['ok' => true];
+}
+
+// ---------------------------------------------------------------------------
+// 라우터
+// ---------------------------------------------------------------------------
+
+$routes = [
+    'session' => ['GET', 'action_session'],
+    'login' => ['POST', 'action_login'],
+    'logout' => ['POST', 'action_logout'],
+    'gatherings' => ['GET', 'action_gatherings'],
+    'create_gathering' => ['POST', 'action_create_gathering'],
+    'update_gathering' => ['POST', 'action_update_gathering'],
+    'delete_gathering' => ['POST', 'action_delete_gathering'],
+    'upload_photo' => ['POST', 'action_upload_photo'],
+    'delete_photo' => ['POST', 'action_delete_photo'],
+    'photo' => ['GET', 'action_photo'],
+    'change_my_password' => ['POST', 'action_change_my_password'],
+    'update_app_title' => ['POST', 'action_update_app_title'],
+    'create_member' => ['POST', 'action_create_member'],
+    'update_member' => ['POST', 'action_update_member'],
+    'delete_member' => ['POST', 'action_delete_member'],
+];
+
+try {
+    $action = isset($_GET['action']) ? $_GET['action'] : '';
+    if (!is_string($action) || !isset($routes[$action])) {
+        fail(404, '알 수 없는 요청입니다.');
+    }
+    $method = $routes[$action][0];
+    $handler = $routes[$action][1];
+    $requestMethod = isset($_SERVER['REQUEST_METHOD']) ? strtoupper((string)$_SERVER['REQUEST_METHOD']) : 'GET';
+    if ($requestMethod !== $method) {
+        header('Allow: ' . $method);
+        fail(405, '허용되지 않는 요청 방식입니다.');
+    }
+    db();
+    send_json(200, $handler());
+} catch (ApiError $e) {
+    send_json($e->status, ['error' => $e->getMessage()]);
+} catch (Throwable $e) {
+    error_log('[get-together] ' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
+    send_json(500, ['error' => '서버 오류가 발생했습니다.']);
+}
