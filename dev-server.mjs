@@ -1,0 +1,1167 @@
+// get-together 로컬 개발용 API 서버 (Node.js 22.13+, 내장 모듈만 사용)
+// public/api/index.php와 API 계약을 동일하게 유지한다.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+
+const HOST = '127.0.0.1';
+const PORT = 3001;
+
+const TOKEN_TTL = 10368000; // 120일
+const COOKIE_NAME = 'gt_token';
+const MAX_JSON_BYTES = 1048576; // 1MB
+const MAX_ORIGINAL_BYTES = 26214400; // 25MB
+const MAX_THUMB_BYTES = 2097152; // 2MB
+const MAX_UPLOAD_BODY_BYTES = 29360128; // 28MB (원본 + 썸네일 + 여유분)
+const MAX_INT_ID = 2147483647;
+const DEFAULT_APP_TITLE = '우리들의 모임';
+const DEFAULT_ADMIN_NAME = '관리자';
+const DEFAULT_ADMIN_PASSWORD = 'admin1234';
+
+const IMAGE_TYPES = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/heic': 'heic',
+  'image/heif': 'heif',
+};
+const ALLOWED_NAME_EXTS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif'];
+
+// 기존 DB에 누락된 컬럼을 추가할 때 사용하는 정의 (PRIMARY KEY / UNIQUE 컬럼 제외)
+const MIGRATION_COLUMNS = {
+  settings: {
+    value: "TEXT NOT NULL DEFAULT ''",
+  },
+  members: {
+    password_hash: "TEXT NOT NULL DEFAULT ''",
+    is_admin: 'INTEGER NOT NULL DEFAULT 0',
+    is_active: 'INTEGER NOT NULL DEFAULT 1',
+    created_at: "TEXT NOT NULL DEFAULT ''",
+  },
+  gatherings: {
+    met_at: "TEXT NOT NULL DEFAULT ''",
+    place: "TEXT NOT NULL DEFAULT ''",
+    title: "TEXT NOT NULL DEFAULT ''",
+    memo: "TEXT NOT NULL DEFAULT ''",
+    attendees_json: "TEXT NOT NULL DEFAULT '[]'",
+    menus_json: "TEXT NOT NULL DEFAULT '[]'",
+    created_by: 'INTEGER',
+    created_by_name: "TEXT NOT NULL DEFAULT ''",
+    updated_by: 'INTEGER',
+    updated_by_name: "TEXT NOT NULL DEFAULT ''",
+    created_at: "TEXT NOT NULL DEFAULT ''",
+    updated_at: "TEXT NOT NULL DEFAULT ''",
+  },
+  photos: {
+    gathering_id: 'INTEGER NOT NULL DEFAULT 0',
+    original_name: "TEXT NOT NULL DEFAULT ''",
+    mime_type: "TEXT NOT NULL DEFAULT ''",
+    ext: "TEXT NOT NULL DEFAULT ''",
+    file_size: 'INTEGER NOT NULL DEFAULT 0',
+    has_thumb: 'INTEGER NOT NULL DEFAULT 0',
+    width: 'INTEGER NOT NULL DEFAULT 0',
+    height: 'INTEGER NOT NULL DEFAULT 0',
+    caption: "TEXT NOT NULL DEFAULT ''",
+    sort_order: 'INTEGER NOT NULL DEFAULT 0',
+    uploaded_by: 'INTEGER',
+    uploaded_by_name: "TEXT NOT NULL DEFAULT ''",
+    created_at: "TEXT NOT NULL DEFAULT ''",
+  },
+};
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const DATA_DIR = path.join(ROOT, '.dev-data');
+const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+const ORIGINAL_DIR = path.join(UPLOAD_DIR, 'originals');
+const THUMB_DIR = path.join(UPLOAD_DIR, 'thumbs');
+const DB_PATH = path.join(DATA_DIR, 'get-together.db');
+const SECRET_PATH = path.join(DATA_DIR, 'secret.txt');
+
+class ApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function fail(status, message) {
+  throw new ApiError(status, message);
+}
+
+function nowIso() {
+  return new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+function nowSec() {
+  return Math.floor(Date.now() / 1000);
+}
+
+// ---------------------------------------------------------------------------
+// 저장소 / 비밀키
+// ---------------------------------------------------------------------------
+
+for (const dir of [DATA_DIR, UPLOAD_DIR, ORIGINAL_DIR, THUMB_DIR]) {
+  fs.mkdirSync(dir, { recursive: true });
+}
+
+function loadSecret() {
+  try {
+    const value = fs.readFileSync(SECRET_PATH, 'utf8').trim();
+    if (value.length >= 32) return value;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  const value = crypto.randomBytes(32).toString('hex');
+  fs.writeFileSync(SECRET_PATH, value + '\n');
+  return value;
+}
+
+const SECRET = loadSecret();
+
+// ---------------------------------------------------------------------------
+// DB
+// ---------------------------------------------------------------------------
+
+const db = new DatabaseSync(DB_PATH);
+db.exec('PRAGMA busy_timeout = 10000');
+
+function transaction(fn) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // 무시
+    }
+    throw error;
+  }
+}
+
+function dbOne(sql, params = []) {
+  return db.prepare(sql).get(...params) ?? null;
+}
+
+function dbAll(sql, params = []) {
+  return db.prepare(sql).all(...params);
+}
+
+function dbRun(sql, params = []) {
+  return db.prepare(sql).run(...params);
+}
+
+function missingColumns() {
+  const missing = [];
+  for (const [table, columns] of Object.entries(MIGRATION_COLUMNS)) {
+    const existing = new Set(dbAll(`PRAGMA table_info(${table})`).map((row) => row.name));
+    for (const [name, definition] of Object.entries(columns)) {
+      if (!existing.has(name)) missing.push([table, name, definition]);
+    }
+  }
+  return missing;
+}
+
+function initSchema() {
+  db.exec('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+  db.exec(`CREATE TABLE IF NOT EXISTS members (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    is_admin INTEGER NOT NULL DEFAULT 0,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS gatherings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    met_at TEXT NOT NULL,
+    place TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    memo TEXT NOT NULL DEFAULT '',
+    attendees_json TEXT NOT NULL DEFAULT '[]',
+    menus_json TEXT NOT NULL DEFAULT '[]',
+    created_by INTEGER,
+    created_by_name TEXT NOT NULL DEFAULT '',
+    updated_by INTEGER,
+    updated_by_name TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS photos (
+    id TEXT PRIMARY KEY,
+    gathering_id INTEGER NOT NULL,
+    original_name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    ext TEXT NOT NULL,
+    file_size INTEGER NOT NULL,
+    has_thumb INTEGER NOT NULL DEFAULT 0,
+    width INTEGER NOT NULL DEFAULT 0,
+    height INTEGER NOT NULL DEFAULT 0,
+    caption TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    uploaded_by INTEGER,
+    uploaded_by_name TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  )`);
+
+  // 누락 컬럼 추가: 트랜잭션 밖에서 확인 후, 트랜잭션 안에서 다시 확인한다.
+  if (missingColumns().length > 0) {
+    transaction(() => {
+      for (const [table, name, definition] of missingColumns()) {
+        db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+      }
+    });
+  }
+
+  db.exec('CREATE INDEX IF NOT EXISTS idx_gatherings_met_at ON gatherings(met_at DESC, id DESC)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_photos_gathering ON photos(gathering_id, sort_order, created_at)');
+
+  if (!dbOne("SELECT value FROM settings WHERE key = 'app_title'")) {
+    transaction(() => {
+      dbRun("INSERT OR IGNORE INTO settings (key, value) VALUES ('app_title', ?)", [DEFAULT_APP_TITLE]);
+    });
+  }
+
+  if (Number(dbOne('SELECT COUNT(*) AS n FROM members').n) === 0) {
+    const hash = hashPassword(DEFAULT_ADMIN_PASSWORD);
+    transaction(() => {
+      if (Number(dbOne('SELECT COUNT(*) AS n FROM members').n) !== 0) return;
+      dbRun('INSERT INTO members (name, password_hash, is_admin, is_active, created_at) VALUES (?, ?, 1, 1, ?)', [
+        DEFAULT_ADMIN_NAME,
+        hash,
+        nowIso(),
+      ]);
+    });
+  }
+}
+
+function appTitle() {
+  const row = dbOne("SELECT value FROM settings WHERE key = 'app_title'");
+  return row ? String(row.value) : DEFAULT_APP_TITLE;
+}
+
+// ---------------------------------------------------------------------------
+// 입력 검증
+// ---------------------------------------------------------------------------
+
+function ulen(s) {
+  return Array.from(s).length;
+}
+
+function isUtf8String(v) {
+  return typeof v === 'string' && v.isWellFormed();
+}
+
+const TRIM_RE = /^[\t-\r  　﻿]+|[\t-\r  　﻿]+$/g;
+
+function trimText(s) {
+  return s.replace(TRIM_RE, '');
+}
+
+function inputValue(data, key) {
+  return Object.hasOwn(data, key) ? data[key] : null;
+}
+
+function hasInput(data, key) {
+  const v = inputValue(data, key);
+  return v !== null && v !== undefined;
+}
+
+function readText(data, key, label, min, max) {
+  let v = inputValue(data, key);
+  if (v === null || v === undefined) v = '';
+  if (!isUtf8String(v)) fail(400, `${label} 형식이 올바르지 않습니다.`);
+  v = trimText(v);
+  const len = ulen(v);
+  if (len < min) fail(400, `${label}을(를) 입력해 주세요.`);
+  if (len > max) fail(400, `${label}은(는) ${max}자 이하로 입력해 주세요.`);
+  return v;
+}
+
+function readList(data, key, label, maxLen, maxCount) {
+  const v = inputValue(data, key);
+  if (v === null || v === undefined) return [];
+  if (!Array.isArray(v)) fail(400, `${label} 형식이 올바르지 않습니다.`);
+  const out = [];
+  const seen = new Set();
+  for (const raw of v) {
+    if (!isUtf8String(raw)) fail(400, `${label} 형식이 올바르지 않습니다.`);
+    const item = trimText(raw);
+    if (item === '') continue;
+    if (ulen(item) > maxLen) fail(400, `${label} 항목은 ${maxLen}자 이하로 입력해 주세요.`);
+    if (seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+  }
+  if (out.length > maxCount) fail(400, `${label}은(는) 최대 ${maxCount}개까지 입력할 수 있습니다.`);
+  return out;
+}
+
+function checkDate(month, day, year) {
+  if (month < 1 || month > 12 || day < 1) return false;
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day <= days[month - 1];
+}
+
+function readMetAt(data) {
+  let v = inputValue(data, 'metAt');
+  if (v === null || v === undefined) v = '';
+  if (!isUtf8String(v)) fail(400, '모임 날짜 형식이 올바르지 않습니다.');
+  v = trimText(v);
+  if (v === '') fail(400, '모임 날짜를 입력해 주세요.');
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/.exec(v);
+  if (!m) fail(400, '모임 날짜 형식이 올바르지 않습니다.');
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (year < 1900 || year > 2999 || !checkDate(month, day, year)) {
+    fail(400, '모임 날짜 형식이 올바르지 않습니다.');
+  }
+  if (m[4] !== undefined && (Number(m[4]) > 23 || Number(m[5]) > 59)) {
+    fail(400, '모임 날짜 형식이 올바르지 않습니다.');
+  }
+  return v;
+}
+
+function readId(v) {
+  let n = 0;
+  if (typeof v === 'number' && Number.isInteger(v)) {
+    n = v;
+  } else if (typeof v === 'string' && /^[1-9][0-9]{0,9}$/.test(v)) {
+    n = Number(v);
+  }
+  if (n < 1 || n > MAX_INT_ID) fail(400, '잘못된 ID입니다.');
+  return n;
+}
+
+function readBool(data, key, defaultValue, label) {
+  const v = inputValue(data, key);
+  if (v === null || v === undefined) return defaultValue;
+  if (typeof v !== 'boolean') fail(400, `${label} 값이 올바르지 않습니다.`);
+  return v;
+}
+
+function validateNewPassword(pw) {
+  if (!isUtf8String(pw) || pw === '') fail(400, '비밀번호를 입력해 주세요.');
+  if (pw.includes('\0')) fail(400, '비밀번호에 사용할 수 없는 문자가 포함되어 있습니다.');
+  if (ulen(pw) < 4) fail(400, '비밀번호는 4자 이상이어야 합니다.');
+  if (Buffer.byteLength(pw, 'utf8') > 72) fail(400, '비밀번호는 72바이트 이하여야 합니다.');
+  return pw;
+}
+
+async function readJsonBody(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_JSON_BYTES) fail(413, '요청 본문이 너무 큽니다.');
+    chunks.push(chunk);
+  }
+  let data;
+  try {
+    data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    fail(400, '잘못된 요청 형식입니다.');
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) fail(400, '잘못된 요청 형식입니다.');
+  return data;
+}
+
+// ---------------------------------------------------------------------------
+// 비밀번호 / 인증
+// ---------------------------------------------------------------------------
+
+function hashPassword(pw) {
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(pw, salt, 64);
+  return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
+}
+
+function verifyPassword(pw, stored) {
+  if (typeof pw !== 'string' || pw === '' || Buffer.byteLength(pw, 'utf8') > 72) return false;
+  const m = /^scrypt\$([0-9a-f]{32})\$([0-9a-f]{128})$/.exec(String(stored ?? ''));
+  if (!m) return false;
+  const expected = Buffer.from(m[2], 'hex');
+  const actual = crypto.scryptSync(pw, Buffer.from(m[1], 'hex'), 64);
+  return crypto.timingSafeEqual(actual, expected);
+}
+
+function b64urlEncode(buf) {
+  return Buffer.from(buf).toString('base64url');
+}
+
+function passwordVersion(hash) {
+  return crypto.createHash('sha256').update(String(hash)).digest('hex').slice(0, 12);
+}
+
+function tokenSignature(payload) {
+  return b64urlEncode(crypto.createHmac('sha256', SECRET).update(payload).digest());
+}
+
+function makeToken(member) {
+  const payload = b64urlEncode(
+    JSON.stringify({ mid: member.id, exp: nowSec() + TOKEN_TTL, pv: passwordVersion(member.password_hash) }),
+  );
+  return `${payload}.${tokenSignature(payload)}`;
+}
+
+function safeEqual(a, b) {
+  const ab = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
+}
+
+function isHttps(req) {
+  return Boolean(req.socket.encrypted) || String(req.headers['x-forwarded-proto'] ?? '').toLowerCase() === 'https';
+}
+
+function cookieString(req, value, maxAge) {
+  const expires = new Date((nowSec() + maxAge) * 1000).toUTCString();
+  const parts = [`${COOKIE_NAME}=${value}`, `Expires=${expires}`, `Max-Age=${Math.max(0, maxAge)}`, 'Path=/'];
+  if (isHttps(req)) parts.push('Secure');
+  parts.push('HttpOnly', 'SameSite=Lax');
+  return parts.join('; ');
+}
+
+function setAuthCookie(ctx, member) {
+  ctx.cookies.push(cookieString(ctx.req, makeToken(member), TOKEN_TTL));
+}
+
+function clearAuthCookie(ctx) {
+  ctx.cookies.push(cookieString(ctx.req, 'deleted', -3600));
+}
+
+function parseCookies(header) {
+  const out = {};
+  for (const part of String(header ?? '').split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    const key = part.slice(0, idx).trim();
+    if (!key || Object.hasOwn(out, key)) continue;
+    let value = part.slice(idx + 1).trim();
+    try {
+      value = decodeURIComponent(value);
+    } catch {
+      // 원본 값 유지
+    }
+    out[key] = value;
+  }
+  return out;
+}
+
+function normalizeMember(row) {
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    name: String(row.name),
+    password_hash: String(row.password_hash),
+    is_admin: Number(row.is_admin),
+    is_active: Number(row.is_active),
+  };
+}
+
+function memberById(id) {
+  return normalizeMember(
+    dbOne('SELECT id, name, password_hash, is_admin, is_active FROM members WHERE id = ?', [Number(id)]),
+  );
+}
+
+function publicMember(m) {
+  return {
+    id: Number(m.id),
+    name: String(m.name),
+    isAdmin: Number(m.is_admin) === 1,
+    isActive: Number(m.is_active) === 1,
+  };
+}
+
+function currentMember(ctx) {
+  const token = parseCookies(ctx.req.headers.cookie)[COOKIE_NAME] ?? '';
+  if (typeof token !== 'string' || token === '') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  if (!safeEqual(tokenSignature(parts[0]), parts[1])) return null;
+  if (!/^[A-Za-z0-9_-]+$/.test(parts[0])) return null;
+  let payload;
+  try {
+    payload = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const { mid, exp, pv } = payload;
+  if (!Number.isInteger(mid) || !Number.isInteger(exp) || typeof pv !== 'string') return null;
+  if (exp < nowSec()) return null;
+  const member = memberById(mid);
+  if (!member || member.is_active !== 1) return null;
+  if (!safeEqual(passwordVersion(member.password_hash), pv)) return null;
+  return member;
+}
+
+function requireMember(ctx) {
+  const member = currentMember(ctx);
+  if (!member) fail(401, '로그인이 필요합니다.');
+  return member;
+}
+
+function requireAdmin(ctx) {
+  const member = requireMember(ctx);
+  if (member.is_admin !== 1) fail(403, '관리자만 사용할 수 있는 기능입니다.');
+  return member;
+}
+
+// 다른 활성 멤버가 같은 비밀번호를 사용 중인지 확인한다.
+function passwordInUse(pw, excludeId) {
+  const rows = dbAll('SELECT id, password_hash FROM members WHERE is_active = 1 AND id <> ? ORDER BY id', [
+    Number(excludeId),
+  ]);
+  return rows.some((row) => verifyPassword(pw, row.password_hash));
+}
+
+function sessionPayload(me) {
+  const rows =
+    me.is_admin === 1
+      ? dbAll('SELECT id, name, password_hash, is_admin, is_active FROM members ORDER BY name, id')
+      : dbAll('SELECT id, name, password_hash, is_admin, is_active FROM members WHERE is_active = 1 ORDER BY name, id');
+  return {
+    ok: true,
+    authenticated: true,
+    appTitle: appTitle(),
+    me: { id: me.id, name: me.name, isAdmin: me.is_admin === 1 },
+    members: rows.map((row) => publicMember(normalizeMember(row))),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 모임 / 사진 직렬화
+// ---------------------------------------------------------------------------
+
+function decodeList(json) {
+  try {
+    const v = JSON.parse(String(json));
+    return Array.isArray(v) ? v.filter((item) => typeof item === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function encodeList(list) {
+  return JSON.stringify(list);
+}
+
+function photoOut(row) {
+  return {
+    id: String(row.id),
+    gatheringId: Number(row.gathering_id),
+    originalName: String(row.original_name),
+    mimeType: String(row.mime_type),
+    fileSize: Number(row.file_size),
+    hasThumb: Number(row.has_thumb) === 1,
+    width: Number(row.width),
+    height: Number(row.height),
+    caption: String(row.caption),
+    uploadedByName: String(row.uploaded_by_name),
+    createdAt: String(row.created_at),
+  };
+}
+
+function gatheringOut(row, photos) {
+  return {
+    id: Number(row.id),
+    metAt: String(row.met_at),
+    place: String(row.place),
+    title: String(row.title),
+    memo: String(row.memo),
+    attendees: decodeList(row.attendees_json),
+    menus: decodeList(row.menus_json),
+    createdByName: String(row.created_by_name),
+    updatedByName: String(row.updated_by_name),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+    photos,
+  };
+}
+
+function fetchGathering(id) {
+  const row = dbOne('SELECT * FROM gatherings WHERE id = ?', [Number(id)]);
+  if (!row) return null;
+  const photos = dbAll('SELECT * FROM photos WHERE gathering_id = ? ORDER BY sort_order, created_at, id', [
+    Number(id),
+  ]).map(photoOut);
+  return gatheringOut(row, photos);
+}
+
+function readGatheringInput(data) {
+  return {
+    met_at: readMetAt(data),
+    place: readText(data, 'place', '장소', 1, 100),
+    title: readText(data, 'title', '제목', 0, 80),
+    memo: readText(data, 'memo', '메모', 0, 2000),
+    attendees: readList(data, 'attendees', '참석자', 30, 50),
+    menus: readList(data, 'menus', '메뉴', 50, 50),
+  };
+}
+
+function originalPath(id, ext) {
+  return path.join(ORIGINAL_DIR, `${id}.${ext}`);
+}
+
+function thumbPath(id) {
+  return path.join(THUMB_DIR, `${id}.jpg`);
+}
+
+function isFile(p) {
+  try {
+    return fs.statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function removePhotoFiles(id, ext) {
+  for (const p of [originalPath(id, ext), thumbPath(id)]) {
+    try {
+      fs.unlinkSync(p);
+    } catch {
+      // 파일이 없으면 무시
+    }
+  }
+}
+
+// 파일 앞부분(매직 바이트)으로 이미지 MIME 타입을 판별한다.
+function sniffImageType(head) {
+  const b = Buffer.from(head);
+  const ascii = (start, end) => b.subarray(start, end).toString('latin1');
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    return 'image/png';
+  }
+  if (b.length >= 6 && (ascii(0, 6) === 'GIF87a' || ascii(0, 6) === 'GIF89a')) return 'image/gif';
+  if (b.length >= 12 && ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'image/webp';
+  if (b.length >= 12 && ascii(4, 8) === 'ftyp') {
+    const brand = ascii(8, 12);
+    if (['heic', 'heix', 'heim', 'heis', 'hevc', 'hevm', 'hevs', 'hevx'].includes(brand)) return 'image/heic';
+    if (['mif1', 'msf1', 'heif'].includes(brand)) return 'image/heif';
+  }
+  return null;
+}
+
+function readFileHead(p) {
+  let fd;
+  try {
+    fd = fs.openSync(p, 'r');
+    const buf = Buffer.alloc(16);
+    const n = fs.readSync(fd, buf, 0, 16, 0);
+    return buf.subarray(0, n);
+  } catch {
+    return Buffer.alloc(0);
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+function sanitizeOriginalName(name, ext) {
+  let n = isUtf8String(name) ? name : '';
+  n = n.split(/[/\\]/).pop() ?? '';
+  n = n.replace(/[\x00-\x1F\x7F]/g, '');
+  n = trimText(n);
+  n = Array.from(n).slice(0, 200).join('');
+  return n === '' ? `photo.${ext}` : n;
+}
+
+function nameExtAllowed(name) {
+  const n = typeof name === 'string' ? name : '';
+  const dot = n.lastIndexOf('.');
+  if (dot < 0) return true;
+  return ALLOWED_NAME_EXTS.includes(n.slice(dot + 1).toLowerCase());
+}
+
+function readDimension(v) {
+  if (typeof v === 'string' && /^\d{1,6}$/.test(v)) return Math.min(Number(v), 100000);
+  return 0;
+}
+
+function formString(form, key) {
+  const v = form.get(key);
+  return typeof v === 'string' ? v : null;
+}
+
+async function uploadedFile(form, key, label, required) {
+  const entries = form.getAll(key);
+  if (entries.length === 0) {
+    if (required) fail(400, `${label} 파일이 필요합니다.`);
+    return null;
+  }
+  if (entries.length > 1) fail(400, `${label} 파일은 하나만 업로드할 수 있습니다.`);
+  const entry = entries[0];
+  if (typeof entry === 'string') fail(400, `${label} 파일 업로드에 실패했습니다.`);
+  if (entry.size === 0 && entry.name === '') {
+    if (required) fail(400, `${label} 파일이 필요합니다.`);
+    return null;
+  }
+  const buffer = Buffer.from(await entry.arrayBuffer());
+  return { buffer, name: String(entry.name ?? ''), size: buffer.length };
+}
+
+async function readMultipart(req) {
+  const contentType = String(req.headers['content-type'] ?? '');
+  if (!contentType.toLowerCase().startsWith('multipart/form-data')) fail(400, '잘못된 업로드 요청입니다.');
+  const contentLength = Number(req.headers['content-length'] ?? 0);
+  if (contentLength > MAX_UPLOAD_BODY_BYTES) fail(413, '업로드 용량이 너무 큽니다.');
+
+  let tooLarge = false;
+  async function* limited() {
+    let size = 0;
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > MAX_UPLOAD_BODY_BYTES) {
+        tooLarge = true;
+        throw new Error('upload too large');
+      }
+      yield chunk;
+    }
+  }
+  try {
+    return await new Request('http://localhost', {
+      method: 'POST',
+      headers: req.headers,
+      body: limited(),
+      duplex: 'half',
+    }).formData();
+  } catch {
+    if (tooLarge) fail(413, '업로드 용량이 너무 큽니다.');
+    fail(400, '잘못된 업로드 요청입니다.');
+  }
+}
+
+function etagMatches(req, etag) {
+  const header = String(req.headers['if-none-match'] ?? '');
+  if (header === '') return false;
+  return header.split(',').some((raw) => {
+    let tag = raw.trim();
+    if (tag.startsWith('W/')) tag = tag.slice(2);
+    return tag === '*' || tag === etag;
+  });
+}
+
+// PHP rawurlencode()와 동일한 인코딩
+function rawUrlEncode(s) {
+  return encodeURIComponent(s).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+}
+
+// ---------------------------------------------------------------------------
+// 액션
+// ---------------------------------------------------------------------------
+
+async function actionSession(ctx) {
+  const me = currentMember(ctx);
+  if (!me) return { ok: true, authenticated: false, appTitle: appTitle() };
+  return sessionPayload(me);
+}
+
+async function actionLogin(ctx) {
+  const data = await readJsonBody(ctx.req);
+  const pw = inputValue(data, 'password');
+  if (!isUtf8String(pw) || pw === '') fail(400, '비밀번호를 입력해 주세요.');
+  let found = null;
+  if (Buffer.byteLength(pw, 'utf8') <= 72) {
+    const rows = dbAll('SELECT id, name, password_hash, is_admin, is_active FROM members WHERE is_active = 1 ORDER BY id');
+    for (const row of rows) {
+      if (verifyPassword(pw, row.password_hash)) {
+        found = normalizeMember(row);
+        break;
+      }
+    }
+  }
+  if (!found) fail(401, '비밀번호가 올바르지 않습니다.');
+  setAuthCookie(ctx, found);
+  return sessionPayload(found);
+}
+
+async function actionLogout(ctx) {
+  clearAuthCookie(ctx);
+  return { ok: true };
+}
+
+async function actionGatherings(ctx) {
+  requireMember(ctx);
+  const photosByGathering = new Map();
+  for (const p of dbAll('SELECT * FROM photos ORDER BY gathering_id, sort_order, created_at, id')) {
+    const gid = Number(p.gathering_id);
+    if (!photosByGathering.has(gid)) photosByGathering.set(gid, []);
+    photosByGathering.get(gid).push(photoOut(p));
+  }
+  const gatherings = dbAll('SELECT * FROM gatherings ORDER BY met_at DESC, id DESC').map((row) =>
+    gatheringOut(row, photosByGathering.get(Number(row.id)) ?? []),
+  );
+  return { ok: true, gatherings };
+}
+
+async function actionCreateGathering(ctx) {
+  const me = requireMember(ctx);
+  const data = await readJsonBody(ctx.req);
+  const input = readGatheringInput(data);
+  const id = transaction(() => {
+    const now = nowIso();
+    const result = dbRun(
+      'INSERT INTO gatherings (met_at, place, title, memo, attendees_json, menus_json, created_by, created_by_name, updated_by, updated_by_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        input.met_at, input.place, input.title, input.memo,
+        encodeList(input.attendees), encodeList(input.menus),
+        me.id, me.name, me.id, me.name, now, now,
+      ],
+    );
+    return Number(result.lastInsertRowid);
+  });
+  return { ok: true, gathering: fetchGathering(id) };
+}
+
+async function actionUpdateGathering(ctx) {
+  const me = requireMember(ctx);
+  const data = await readJsonBody(ctx.req);
+  const id = readId(inputValue(data, 'id'));
+  const input = readGatheringInput(data);
+  transaction(() => {
+    const result = dbRun(
+      'UPDATE gatherings SET met_at = ?, place = ?, title = ?, memo = ?, attendees_json = ?, menus_json = ?, updated_by = ?, updated_by_name = ?, updated_at = ? WHERE id = ?',
+      [
+        input.met_at, input.place, input.title, input.memo,
+        encodeList(input.attendees), encodeList(input.menus),
+        me.id, me.name, nowIso(), id,
+      ],
+    );
+    if (Number(result.changes) === 0) fail(404, '모임을 찾을 수 없습니다.');
+  });
+  return { ok: true, gathering: fetchGathering(id) };
+}
+
+async function actionDeleteGathering(ctx) {
+  requireMember(ctx);
+  const data = await readJsonBody(ctx.req);
+  const id = readId(inputValue(data, 'id'));
+  const photos = transaction(() => {
+    if (!dbOne('SELECT id FROM gatherings WHERE id = ?', [id])) fail(404, '모임을 찾을 수 없습니다.');
+    const rows = dbAll('SELECT id, ext FROM photos WHERE gathering_id = ?', [id]);
+    dbRun('DELETE FROM photos WHERE gathering_id = ?', [id]);
+    dbRun('DELETE FROM gatherings WHERE id = ?', [id]);
+    return rows;
+  });
+  for (const p of photos) removePhotoFiles(String(p.id), String(p.ext));
+  return { ok: true };
+}
+
+async function actionUploadPhoto(ctx) {
+  const me = requireMember(ctx);
+  const form = await readMultipart(ctx.req);
+
+  const gatheringId = readId(formString(form, 'gatheringId'));
+  const caption = readText({ caption: formString(form, 'caption') }, 'caption', '사진 설명', 0, 100);
+  const width = readDimension(formString(form, 'width'));
+  const height = readDimension(formString(form, 'height'));
+
+  const original = await uploadedFile(form, 'original', '원본 사진', true);
+  const thumb = await uploadedFile(form, 'thumb', '썸네일', false);
+
+  if (original.size > MAX_ORIGINAL_BYTES) fail(413, '원본 사진은 25MB 이하만 업로드할 수 있습니다.');
+  const mime = sniffImageType(original.buffer.subarray(0, 16));
+  if (mime === null || !Object.hasOwn(IMAGE_TYPES, mime) || !nameExtAllowed(original.name)) {
+    fail(400, '지원하지 않는 이미지 형식입니다.');
+  }
+  const ext = IMAGE_TYPES[mime];
+
+  if (thumb) {
+    if (thumb.size > MAX_THUMB_BYTES) fail(413, '썸네일은 2MB 이하만 업로드할 수 있습니다.');
+    const thumbMime = sniffImageType(thumb.buffer.subarray(0, 16));
+    if (thumbMime !== 'image/jpeg' && thumbMime !== 'image/webp') {
+      fail(400, '썸네일은 JPEG 또는 WebP 형식이어야 합니다.');
+    }
+  }
+
+  if (!dbOne('SELECT id FROM gatherings WHERE id = ?', [gatheringId])) fail(404, '모임을 찾을 수 없습니다.');
+
+  const id = crypto.randomBytes(12).toString('hex');
+  const originalName = sanitizeOriginalName(original.name, ext);
+  fs.writeFileSync(originalPath(id, ext), original.buffer, { flag: 'wx' });
+  let hasThumb = 0;
+  if (thumb) {
+    try {
+      fs.writeFileSync(thumbPath(id), thumb.buffer, { flag: 'wx' });
+    } catch (error) {
+      removePhotoFiles(id, ext);
+      throw error;
+    }
+    hasThumb = 1;
+  }
+
+  try {
+    transaction(() => {
+      if (!dbOne('SELECT id FROM gatherings WHERE id = ?', [gatheringId])) fail(404, '모임을 찾을 수 없습니다.');
+      const sortOrder =
+        Number(dbOne('SELECT COALESCE(MAX(sort_order), -1) AS n FROM photos WHERE gathering_id = ?', [gatheringId]).n) + 1;
+      dbRun(
+        'INSERT INTO photos (id, gathering_id, original_name, mime_type, ext, file_size, has_thumb, width, height, caption, sort_order, uploaded_by, uploaded_by_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [
+          id, gatheringId, originalName, mime, ext, original.size, hasThumb,
+          width, height, caption, sortOrder, me.id, me.name, nowIso(),
+        ],
+      );
+    });
+  } catch (error) {
+    removePhotoFiles(id, ext);
+    throw error;
+  }
+
+  return { ok: true, photo: photoOut(dbOne('SELECT * FROM photos WHERE id = ?', [id])) };
+}
+
+async function actionDeletePhoto(ctx) {
+  requireMember(ctx);
+  const data = await readJsonBody(ctx.req);
+  const id = inputValue(data, 'id');
+  if (typeof id !== 'string' || !/^[a-f0-9]{24}$/.test(id)) fail(400, '잘못된 사진 ID입니다.');
+  const row = transaction(() => {
+    const found = dbOne('SELECT id, ext FROM photos WHERE id = ?', [id]);
+    if (!found) fail(404, '사진을 찾을 수 없습니다.');
+    dbRun('DELETE FROM photos WHERE id = ?', [id]);
+    return found;
+  });
+  removePhotoFiles(String(row.id), String(row.ext));
+  return { ok: true };
+}
+
+async function actionPhoto(ctx) {
+  requireMember(ctx);
+  const { req, res, url } = ctx;
+  const id = url.searchParams.get('id') ?? '';
+  if (!/^[a-f0-9]{24}$/.test(id)) fail(400, '잘못된 사진 ID입니다.');
+  let variant = url.searchParams.get('variant') ?? 'original';
+  if (variant === '') variant = 'original';
+  if (variant !== 'thumb' && variant !== 'original') fail(400, '잘못된 사진 종류입니다.');
+  const row = dbOne('SELECT * FROM photos WHERE id = ?', [id]);
+  if (!row) fail(404, '사진을 찾을 수 없습니다.');
+
+  let served = 'original';
+  let filePath = originalPath(id, String(row.ext));
+  let type = String(row.mime_type);
+  if (variant === 'thumb' && Number(row.has_thumb) === 1 && isFile(thumbPath(id))) {
+    served = 'thumb';
+    filePath = thumbPath(id);
+    type = sniffImageType(readFileHead(filePath)) === 'image/webp' ? 'image/webp' : 'image/jpeg';
+  }
+  if (!isFile(filePath)) fail(404, '사진 파일을 찾을 수 없습니다.');
+
+  const etag = `"${id}-${served}"`;
+  const headers = {
+    'Cache-Control': 'private, max-age=604800, immutable',
+    ETag: etag,
+    'X-Content-Type-Options': 'nosniff',
+  };
+  if (etagMatches(req, etag)) {
+    res.writeHead(304, headers);
+    res.end();
+    return undefined;
+  }
+  headers['Content-Type'] = type;
+  headers['Content-Length'] = String(fs.statSync(filePath).size);
+  if (url.searchParams.get('download') === '1') {
+    headers['Content-Disposition'] = `attachment; filename*=UTF-8''${rawUrlEncode(String(row.original_name))}`;
+  }
+  res.writeHead(200, headers);
+  await new Promise((resolve) => {
+    const stream = fs.createReadStream(filePath);
+    stream.on('error', () => {
+      res.destroy();
+      resolve();
+    });
+    stream.on('end', resolve);
+    stream.pipe(res);
+  });
+  return undefined;
+}
+
+async function actionChangeMyPassword(ctx) {
+  const me = requireMember(ctx);
+  const data = await readJsonBody(ctx.req);
+  const current = inputValue(data, 'currentPassword');
+  if (!isUtf8String(current) || current === '') fail(400, '현재 비밀번호를 입력해 주세요.');
+  if (!verifyPassword(current, me.password_hash)) fail(400, '현재 비밀번호가 올바르지 않습니다.');
+  const newPassword = validateNewPassword(inputValue(data, 'newPassword'));
+  if (passwordInUse(newPassword, me.id)) fail(409, '이미 다른 멤버가 사용 중인 비밀번호입니다.');
+  const hash = hashPassword(newPassword);
+  transaction(() => {
+    dbRun('UPDATE members SET password_hash = ? WHERE id = ?', [hash, me.id]);
+  });
+  setAuthCookie(ctx, memberById(me.id));
+  return { ok: true };
+}
+
+async function actionUpdateAppTitle(ctx) {
+  requireAdmin(ctx);
+  const data = await readJsonBody(ctx.req);
+  const title = readText(data, 'appTitle', '앱 제목', 1, 30);
+  transaction(() => {
+    dbRun("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_title', ?)", [title]);
+  });
+  return { ok: true, appTitle: title };
+}
+
+function nameTaken(name, excludeId) {
+  return Boolean(dbOne('SELECT id FROM members WHERE name = ? AND id <> ?', [name, Number(excludeId)]));
+}
+
+async function actionCreateMember(ctx) {
+  requireAdmin(ctx);
+  const data = await readJsonBody(ctx.req);
+  const name = readText(data, 'name', '이름', 1, 30);
+  const password = validateNewPassword(inputValue(data, 'password'));
+  const isAdmin = readBool(data, 'isAdmin', false, '관리자 여부');
+  if (nameTaken(name, 0)) fail(409, '이미 사용 중인 이름입니다.');
+  if (passwordInUse(password, 0)) fail(409, '이미 다른 멤버가 사용 중인 비밀번호입니다.');
+  const hash = hashPassword(password);
+  const id = transaction(() => {
+    if (nameTaken(name, 0)) fail(409, '이미 사용 중인 이름입니다.');
+    const result = dbRun(
+      'INSERT INTO members (name, password_hash, is_admin, is_active, created_at) VALUES (?, ?, ?, 1, ?)',
+      [name, hash, isAdmin ? 1 : 0, nowIso()],
+    );
+    return Number(result.lastInsertRowid);
+  });
+  return { ok: true, member: publicMember(memberById(id)) };
+}
+
+async function actionUpdateMember(ctx) {
+  const me = requireAdmin(ctx);
+  const data = await readJsonBody(ctx.req);
+  const id = readId(inputValue(data, 'id'));
+  const target = memberById(id);
+  if (!target) fail(404, '멤버를 찾을 수 없습니다.');
+  const name = hasInput(data, 'name') ? readText(data, 'name', '이름', 1, 30) : target.name;
+  const password = hasInput(data, 'password') ? validateNewPassword(inputValue(data, 'password')) : null;
+  const isAdmin = readBool(data, 'isAdmin', target.is_admin === 1, '관리자 여부');
+  const isActive = readBool(data, 'isActive', target.is_active === 1, '활성 여부');
+  if (name !== target.name && nameTaken(name, id)) fail(409, '이미 사용 중인 이름입니다.');
+  if (password !== null && passwordInUse(password, id)) fail(409, '이미 다른 멤버가 사용 중인 비밀번호입니다.');
+  const hash = password !== null ? hashPassword(password) : null;
+
+  transaction(() => {
+    const cur = dbOne('SELECT id, name, is_admin, is_active FROM members WHERE id = ?', [id]);
+    if (!cur) fail(404, '멤버를 찾을 수 없습니다.');
+    if (name !== String(cur.name) && nameTaken(name, id)) fail(409, '이미 사용 중인 이름입니다.');
+    if (Number(cur.is_admin) === 1 && Number(cur.is_active) === 1 && (!isAdmin || !isActive)) {
+      const others = Number(
+        dbOne('SELECT COUNT(*) AS n FROM members WHERE is_admin = 1 AND is_active = 1 AND id <> ?', [id]).n,
+      );
+      if (others === 0) fail(400, '마지막 활성 관리자는 비활성화하거나 관리자 권한을 해제할 수 없습니다.');
+    }
+    dbRun(
+      'UPDATE members SET name = ?, is_admin = ?, is_active = ?, password_hash = COALESCE(?, password_hash) WHERE id = ?',
+      [name, isAdmin ? 1 : 0, isActive ? 1 : 0, hash, id],
+    );
+  });
+
+  const updated = memberById(id);
+  // 관리자가 본인 비밀번호를 초기화한 경우 현재 세션을 유지하도록 쿠키를 다시 발급한다.
+  if (updated.id === me.id && updated.is_active === 1 && hash !== null) setAuthCookie(ctx, updated);
+  return { ok: true, member: publicMember(updated) };
+}
+
+async function actionDeleteMember(ctx) {
+  const me = requireAdmin(ctx);
+  const data = await readJsonBody(ctx.req);
+  const id = readId(inputValue(data, 'id'));
+  if (id === me.id) fail(400, '본인 계정은 삭제할 수 없습니다.');
+  transaction(() => {
+    const cur = dbOne('SELECT id, is_admin, is_active FROM members WHERE id = ?', [id]);
+    if (!cur) fail(404, '멤버를 찾을 수 없습니다.');
+    if (Number(cur.is_admin) === 1 && Number(cur.is_active) === 1) {
+      const others = Number(
+        dbOne('SELECT COUNT(*) AS n FROM members WHERE is_admin = 1 AND is_active = 1 AND id <> ?', [id]).n,
+      );
+      if (others === 0) fail(400, '마지막 활성 관리자는 삭제할 수 없습니다.');
+    }
+    dbRun('DELETE FROM members WHERE id = ?', [id]);
+  });
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// 라우터
+// ---------------------------------------------------------------------------
+
+const ROUTES = {
+  session: ['GET', actionSession],
+  login: ['POST', actionLogin],
+  logout: ['POST', actionLogout],
+  gatherings: ['GET', actionGatherings],
+  create_gathering: ['POST', actionCreateGathering],
+  update_gathering: ['POST', actionUpdateGathering],
+  delete_gathering: ['POST', actionDeleteGathering],
+  upload_photo: ['POST', actionUploadPhoto],
+  delete_photo: ['POST', actionDeletePhoto],
+  photo: ['GET', actionPhoto],
+  change_my_password: ['POST', actionChangeMyPassword],
+  update_app_title: ['POST', actionUpdateAppTitle],
+  create_member: ['POST', actionCreateMember],
+  update_member: ['POST', actionUpdateMember],
+  delete_member: ['POST', actionDeleteMember],
+};
+
+const API_PATHS = new Set(['/api', '/api/', '/api/index.php']);
+
+function sendJson(ctx, status, data, extraHeaders = {}) {
+  const { res } = ctx;
+  if (res.headersSent) {
+    res.destroy();
+    return;
+  }
+  const body = JSON.stringify(data);
+  const headers = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Length': String(Buffer.byteLength(body)),
+    ...extraHeaders,
+  };
+  if (ctx.cookies.length > 0) headers['Set-Cookie'] = ctx.cookies;
+  res.writeHead(status, headers);
+  res.end(body);
+}
+
+initSchema();
+
+const server = http.createServer(async (req, res) => {
+  const ctx = { req, res, url: new URL(req.url ?? '/', 'http://localhost'), cookies: [] };
+  let extraHeaders = {};
+  try {
+    if (!API_PATHS.has(ctx.url.pathname)) fail(404, '알 수 없는 요청입니다.');
+    const action = ctx.url.searchParams.get('action') ?? '';
+    if (!Object.hasOwn(ROUTES, action)) fail(404, '알 수 없는 요청입니다.');
+    const [method, handler] = ROUTES[action];
+    if (String(req.method ?? 'GET').toUpperCase() !== method) {
+      extraHeaders = { Allow: method };
+      fail(405, '허용되지 않는 요청 방식입니다.');
+    }
+    const result = await handler(ctx);
+    if (result !== undefined) sendJson(ctx, 200, result);
+  } catch (error) {
+    if (error instanceof ApiError) {
+      ctx.cookies = [];
+      sendJson(ctx, error.status, { error: error.message }, extraHeaders);
+    } else {
+      console.error('[get-together]', error);
+      ctx.cookies = [];
+      sendJson(ctx, 500, { error: '서버 오류가 발생했습니다.' });
+    }
+  }
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`get-together API 개발 서버: http://${HOST}:${PORT}/api/index.php`);
+});
