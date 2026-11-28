@@ -1,0 +1,545 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BookHeart,
+  Camera,
+  CircleAlert,
+  CircleCheck,
+  LoaderCircle,
+  LogOut,
+  NotebookPen,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings,
+  UserRound,
+  X,
+} from 'lucide-react';
+import { ApiError, getGatherings, getSession, logout } from './api';
+import GatheringCard from './components/GatheringCard';
+import GatheringDetailModal from './components/GatheringDetailModal';
+import GatheringFormModal from './components/GatheringFormModal';
+import LoginView from './components/LoginView';
+import SettingsModal from './components/SettingsModal';
+import type { AuthenticatedSession, Gathering } from './types';
+
+type ToastType = 'success' | 'error';
+
+interface Toast {
+  id: number;
+  message: string;
+  type: ToastType;
+}
+
+type FormState = { mode: 'create' } | { mode: 'edit'; gathering: Gathering } | null;
+
+const DEFAULT_TITLE = '우리들의 모임';
+
+function normalize(text: string): string {
+  return text.toLocaleLowerCase('ko-KR').normalize('NFC');
+}
+
+export default function App() {
+  const [booting, setBooting] = useState(true);
+  const [bootError, setBootError] = useState('');
+  const [session, setSession] = useState<AuthenticatedSession | null>(null);
+  const [appTitle, setAppTitle] = useState(DEFAULT_TITLE);
+
+  const [gatherings, setGatherings] = useState<Gathering[]>([]);
+  const [listLoading, setListLoading] = useState(false);
+  const [listError, setListError] = useState('');
+
+  const [search, setSearch] = useState('');
+  const [attendeeFilter, setAttendeeFilter] = useState<string | null>(null);
+
+  const [detailId, setDetailId] = useState<number | null>(null);
+  const [form, setForm] = useState<FormState>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const toastSeq = useRef(0);
+
+  // ---- 토스트 ----
+  const showToast = useCallback((message: string, type: ToastType = 'success') => {
+    toastSeq.current += 1;
+    const id = toastSeq.current;
+    setToasts((prev) => [...prev.slice(-2), { id, message, type }]);
+    window.setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), type === 'error' ? 5000 : 3000);
+  }, []);
+
+  const resetToLogin = useCallback(() => {
+    setSession(null);
+    setGatherings([]);
+    setDetailId(null);
+    setForm(null);
+    setSettingsOpen(false);
+    setSearch('');
+    setAttendeeFilter(null);
+  }, []);
+
+  // ---- 세션 ----
+  const loadSession = useCallback(async () => {
+    const data = await getSession();
+    setAppTitle(data.appTitle || DEFAULT_TITLE);
+    if (data.authenticated) {
+      setSession(data);
+    } else {
+      resetToLogin();
+    }
+    return data;
+  }, [resetToLogin]);
+
+  const handleError = useCallback(
+    (err: unknown) => {
+      if (err instanceof ApiError && err.status === 401) {
+        resetToLogin();
+        showToast('로그인이 만료되었습니다. 다시 로그인해 주세요.', 'error');
+        return;
+      }
+      if (err instanceof ApiError && err.status === 403) {
+        void loadSession().catch(() => undefined);
+      }
+      showToast(err instanceof Error ? err.message : '요청 처리 중 오류가 발생했습니다.', 'error');
+    },
+    [resetToLogin, showToast, loadSession],
+  );
+
+  const boot = useCallback(async () => {
+    setBooting(true);
+    setBootError('');
+    try {
+      await loadSession();
+    } catch (err) {
+      setBootError(err instanceof Error ? err.message : '서버에 연결할 수 없습니다.');
+    } finally {
+      setBooting(false);
+    }
+  }, [loadSession]);
+
+  useEffect(() => {
+    void boot();
+  }, [boot]);
+
+  useEffect(() => {
+    document.title = appTitle;
+  }, [appTitle]);
+
+  // ---- 모임 목록 ----
+  const loadGatherings = useCallback(async () => {
+    setListLoading(true);
+    setListError('');
+    try {
+      setGatherings(await getGatherings());
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        handleError(err);
+      } else {
+        setListError(err instanceof Error ? err.message : '모임 목록을 불러오지 못했습니다.');
+      }
+    } finally {
+      setListLoading(false);
+    }
+  }, [handleError]);
+
+  const sessionMemberId = session?.me.id ?? null;
+  useEffect(() => {
+    if (sessionMemberId !== null) void loadGatherings();
+  }, [sessionMemberId, loadGatherings]);
+
+  // ---- 모달이 열려 있으면 배경 스크롤 잠금 ----
+  const anyModalOpen = detailId !== null || form !== null || settingsOpen;
+  useEffect(() => {
+    if (!anyModalOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [anyModalOpen]);
+
+  // ---- 파생 데이터 ----
+  const totalPhotos = useMemo(() => gatherings.reduce((sum, g) => sum + g.photos.length, 0), [gatherings]);
+
+  const attendeeChips = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const g of gatherings) {
+      for (const name of g.attendees) counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko'));
+  }, [gatherings]);
+
+  const filtered = useMemo(() => {
+    const tokens = normalize(search).split(/\s+/).filter(Boolean);
+    return gatherings.filter((g) => {
+      if (attendeeFilter && !g.attendees.includes(attendeeFilter)) return false;
+      if (tokens.length === 0) return true;
+      const haystack = normalize([g.place, g.title, g.memo, g.metAt, ...g.menus, ...g.attendees].join('\n'));
+      return tokens.every((t) => haystack.includes(t));
+    });
+  }, [gatherings, search, attendeeFilter]);
+
+  const groupedByYear = useMemo(() => {
+    const groups: { year: string; items: Gathering[] }[] = [];
+    for (const g of filtered) {
+      const year = g.metAt.slice(0, 4);
+      const last = groups[groups.length - 1];
+      if (last && last.year === year) last.items.push(g);
+      else groups.push({ year, items: [g] });
+    }
+    return groups;
+  }, [filtered]);
+
+  const detailGathering = detailId !== null ? (gatherings.find((g) => g.id === detailId) ?? null) : null;
+
+  useEffect(() => {
+    if (detailId !== null && !listLoading && !gatherings.some((g) => g.id === detailId)) setDetailId(null);
+  }, [detailId, gatherings, listLoading]);
+
+  // ---- 핸들러 ----
+  function upsertGathering(updated: Gathering) {
+    setGatherings((prev) => {
+      const exists = prev.some((g) => g.id === updated.id);
+      const next = exists ? prev.map((g) => (g.id === updated.id ? updated : g)) : [updated, ...prev];
+      return [...next].sort((a, b) => (a.metAt === b.metAt ? b.id - a.id : a.metAt < b.metAt ? 1 : -1));
+    });
+  }
+
+  async function handleLogout() {
+    try {
+      await logout();
+    } catch {
+      // 서버 오류여도 화면은 로그인으로 전환
+    }
+    resetToLogin();
+    showToast('로그아웃했습니다.');
+  }
+
+  const closeDetail = useCallback(() => setDetailId(null), []);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
+
+  const refreshMembers = useCallback(async () => {
+    try {
+      const data = await loadSession();
+      if (!data.authenticated) showToast('다시 로그인해 주세요.', 'error');
+    } catch (err) {
+      handleError(err);
+    }
+  }, [loadSession, handleError, showToast]);
+
+  // ---- 렌더링 ----
+  if (booting) {
+    return (
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-paper text-stone-500">
+        <LoaderCircle className="size-7 animate-spin text-accent-500" aria-hidden="true" />
+        <p className="text-sm">불러오는 중...</p>
+      </div>
+    );
+  }
+
+  if (bootError) {
+    return (
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-paper px-6 text-center">
+        <CircleAlert className="size-10 text-red-400" aria-hidden="true" />
+        <p className="text-sm text-stone-600">{bootError}</p>
+        <button
+          type="button"
+          onClick={() => void boot()}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-accent-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-accent-600"
+        >
+          <RefreshCw className="size-4" aria-hidden="true" />
+          다시 시도
+        </button>
+      </div>
+    );
+  }
+
+  const toastLayer = (
+    <div
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-[60] flex flex-col items-center gap-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
+      aria-live="polite"
+    >
+      {toasts.map((t) => (
+        <div
+          key={t.id}
+          className={`animate-toast-in pointer-events-auto flex w-full max-w-sm items-start gap-2 rounded-xl px-4 py-3 text-sm font-medium shadow-lg ${
+            t.type === 'error' ? 'bg-red-600 text-white' : 'bg-ink text-white'
+          }`}
+          role={t.type === 'error' ? 'alert' : 'status'}
+        >
+          {t.type === 'error' ? (
+            <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          ) : (
+            <CircleCheck className="mt-0.5 size-4 shrink-0 text-emerald-300" aria-hidden="true" />
+          )}
+          <span className="min-w-0 flex-1 break-words">{t.message}</span>
+          <button
+            type="button"
+            onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
+            className="-mr-1 shrink-0 rounded p-0.5 opacity-70 hover:opacity-100"
+            aria-label="알림 닫기"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+
+  if (!session) {
+    return (
+      <>
+        <LoginView
+          appTitle={appTitle}
+          onLoggedIn={(data) => {
+            setAppTitle(data.appTitle || DEFAULT_TITLE);
+            setSession(data);
+            showToast(`${data.me.name}님, 반가워요!`);
+          }}
+        />
+        {toastLayer}
+      </>
+    );
+  }
+
+  const filtering = search.trim() !== '' || attendeeFilter !== null;
+
+  return (
+    <div className="min-h-dvh bg-paper">
+      {/* 상단 헤더 */}
+      <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-paper/90 backdrop-blur-md">
+        <div className="mx-auto flex max-w-5xl items-center gap-2 px-4 py-3 sm:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <BookHeart className="size-6 shrink-0 text-accent-500" aria-hidden="true" />
+            <h1 className="truncate text-lg font-bold tracking-tight text-ink">{appTitle}</h1>
+          </div>
+          <span className="hidden max-w-[8rem] shrink-0 items-center gap-1 truncate rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-stone-600 ring-1 ring-stone-200 min-[400px]:inline-flex">
+            <UserRound className="size-3.5 shrink-0 text-accent-500" aria-hidden="true" />
+            <span className="truncate">{session.me.name}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="flex size-9 shrink-0 items-center justify-center rounded-full text-stone-600 transition hover:bg-stone-200/60"
+            aria-label="설정"
+            title="설정"
+          >
+            <Settings className="size-5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            className="flex size-9 shrink-0 items-center justify-center rounded-full text-stone-600 transition hover:bg-stone-200/60"
+            aria-label="로그아웃"
+            title="로그아웃"
+          >
+            <LogOut className="size-5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setForm({ mode: 'create' })}
+            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-accent-500 py-2 pr-3.5 pl-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-accent-600"
+            aria-label="새 모임 기록"
+          >
+            <Plus className="size-4" aria-hidden="true" />
+            <span className="hidden sm:inline">새 모임 기록</span>
+            <span className="sm:hidden">기록</span>
+          </button>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-5xl px-4 pt-4 pb-24 sm:px-6 sm:pt-6">
+        {/* 요약 · 검색 */}
+        <section className="rounded-2xl border border-stone-200/80 bg-white p-4 shadow-sm">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-stone-600">
+            <span className="flex items-center gap-1.5">
+              <NotebookPen className="size-4 text-accent-500" aria-hidden="true" />총{' '}
+              <strong className="text-ink">{gatherings.length}</strong>번의 모임
+            </span>
+            <span className="flex items-center gap-1.5">
+              <Camera className="size-4 text-accent-500" aria-hidden="true" />
+              사진 <strong className="text-ink">{totalPhotos}</strong>장
+            </span>
+            {filtering && <span className="text-accent-600">검색 결과 {filtered.length}건</span>}
+          </div>
+
+          <div className="relative mt-3">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-stone-400"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="장소, 제목, 메뉴, 메모, 참석자 검색"
+              aria-label="모임 검색"
+              className="w-full rounded-xl border border-stone-200 bg-stone-50 py-2.5 pr-10 pl-9 text-base text-ink outline-none transition placeholder:text-stone-400 focus:border-accent-400 focus:bg-white focus:ring-4 focus:ring-accent-100"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                className="absolute top-1/2 right-1.5 flex size-8 -translate-y-1/2 items-center justify-center rounded-lg text-stone-400 hover:bg-stone-100 hover:text-stone-600"
+                aria-label="검색어 지우기"
+              >
+                <X className="size-4" />
+              </button>
+            )}
+          </div>
+
+          {attendeeChips.length > 0 && (
+            <div className="scrollbar-thin -mx-4 mt-3 flex gap-1.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
+              <button
+                type="button"
+                onClick={() => setAttendeeFilter(null)}
+                aria-pressed={attendeeFilter === null}
+                className={`shrink-0 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                  attendeeFilter === null
+                    ? 'border-ink bg-ink text-white'
+                    : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-50'
+                }`}
+              >
+                전체
+              </button>
+              {attendeeChips.map(([name, count]) => {
+                const active = attendeeFilter === name;
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    onClick={() => setAttendeeFilter(active ? null : name)}
+                    aria-pressed={active}
+                    className={`inline-flex max-w-[10rem] shrink-0 items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                      active
+                        ? 'border-accent-500 bg-accent-500 text-white'
+                        : 'border-stone-200 bg-white text-stone-600 hover:border-accent-300 hover:text-accent-600'
+                    }`}
+                  >
+                    <span className="truncate">{name}</span>
+                    <span className={active ? 'text-white/80' : 'text-stone-400'}>{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* 모임 목록 */}
+        <section className="mt-5" aria-label="모임 목록">
+          {listLoading && gatherings.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-3 py-20 text-stone-500">
+              <LoaderCircle className="size-7 animate-spin text-accent-500" aria-hidden="true" />
+              <p className="text-sm">모임 기록을 불러오는 중...</p>
+            </div>
+          ) : listError ? (
+            <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
+              <CircleAlert className="size-8 text-red-400" aria-hidden="true" />
+              <p className="text-sm text-stone-600">{listError}</p>
+              <button
+                type="button"
+                onClick={() => void loadGatherings()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-100"
+              >
+                <RefreshCw className="size-4" aria-hidden="true" />
+                다시 불러오기
+              </button>
+            </div>
+          ) : gatherings.length === 0 ? (
+            <div className="flex flex-col items-center justify-center rounded-3xl border-2 border-dashed border-stone-300 bg-white/60 px-6 py-16 text-center">
+              <div className="mb-4 flex size-16 items-center justify-center rounded-2xl bg-accent-100 text-accent-600">
+                <NotebookPen className="size-8" aria-hidden="true" />
+              </div>
+              <p className="text-lg font-bold text-ink">첫 모임 기록을 남겨보세요!</p>
+              <p className="mt-1.5 text-sm text-stone-500">언제, 어디서, 누구와 무엇을 먹었는지 함께 기록해요.</p>
+              <button
+                type="button"
+                onClick={() => setForm({ mode: 'create' })}
+                className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-accent-500 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-accent-600"
+              >
+                <Plus className="size-4" aria-hidden="true" />새 모임 기록하기
+              </button>
+            </div>
+          ) : filtered.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
+              <Search className="size-8 text-stone-300" aria-hidden="true" />
+              <p className="text-sm text-stone-600">조건에 맞는 모임이 없어요.</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setAttendeeFilter(null);
+                }}
+                className="mt-1 text-sm font-semibold text-accent-600 hover:underline"
+              >
+                검색 조건 초기화
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {groupedByYear.map((group) => (
+                <div key={group.year}>
+                  <h2 className="mb-2.5 flex items-center gap-2 text-sm font-bold text-stone-500">
+                    {group.year}년
+                    <span className="h-px flex-1 bg-stone-200" aria-hidden="true" />
+                    <span className="text-xs font-medium text-stone-400">{group.items.length}개</span>
+                  </h2>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    {group.items.map((g) => (
+                      <GatheringCard key={g.id} gathering={g} onOpen={(item) => setDetailId(item.id)} />
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </main>
+
+      {/* 모달 */}
+      {detailGathering && form === null && (
+        <GatheringDetailModal
+          gathering={detailGathering}
+          onClose={closeDetail}
+          onEdit={(g) => setForm({ mode: 'edit', gathering: g })}
+          onChange={upsertGathering}
+          onDeleted={(id) => {
+            setGatherings((prev) => prev.filter((g) => g.id !== id));
+            setDetailId(null);
+            showToast('모임 기록을 삭제했습니다.');
+          }}
+          onToast={showToast}
+          onError={handleError}
+        />
+      )}
+
+      {form && (
+        <GatheringFormModal
+          gathering={form.mode === 'edit' ? form.gathering : null}
+          members={session.members}
+          onClose={() => setForm(null)}
+          onSaved={(saved, message, type) => {
+            upsertGathering(saved);
+            setForm(null);
+            setDetailId(saved.id);
+            showToast(message, type);
+          }}
+          onError={handleError}
+        />
+      )}
+
+      {settingsOpen && (
+        <SettingsModal
+          me={session.me}
+          appTitle={appTitle}
+          members={session.members}
+          onClose={closeSettings}
+          onAppTitleChange={setAppTitle}
+          onMembersChanged={refreshMembers}
+          onToast={showToast}
+          onError={handleError}
+        />
+      )}
+
+      {toastLayer}
+    </div>
+  );
+}

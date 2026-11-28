@@ -1,0 +1,148 @@
+import { CalendarDays, Camera, MapPin, UtensilsCrossed } from 'lucide-react';
+import { getPhotoUrl } from '../api';
+import type { Gathering } from '../types';
+
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+
+interface ParsedMetAt {
+  year: number;
+  month: number;
+  day: number;
+  weekday: string;
+  time: string | null;
+}
+
+export function parseMetAt(metAt: string): ParsedMetAt | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/.exec(metAt);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const weekday = WEEKDAYS[new Date(year, month - 1, day).getDay()] ?? '';
+  const time = m[4] !== undefined && m[5] !== undefined ? `${m[4]}:${m[5]}` : null;
+  return { year, month, day, weekday, time };
+}
+
+/** 예: `2026년 11월 28일 (토) 19:00` 또는 날짜만 있으면 `2026년 11월 28일 (토)` */
+export function formatMetAt(metAt: string): string {
+  const p = parseMetAt(metAt);
+  if (!p) return metAt;
+  const date = `${p.year}년 ${p.month}월 ${p.day}일 (${p.weekday})`;
+  return p.time ? `${date} ${p.time}` : date;
+}
+
+interface GatheringCardProps {
+  gathering: Gathering;
+  onOpen: (gathering: Gathering) => void;
+}
+
+export default function GatheringCard({ gathering, onOpen }: GatheringCardProps) {
+  const cover = gathering.photos[0];
+  const extraPhotos = gathering.photos.length - 1;
+  const parsed = parseMetAt(gathering.metAt);
+
+  return (
+    <article className="min-w-0">
+      <button
+        type="button"
+        onClick={() => onOpen(gathering)}
+        className="group flex h-full w-full flex-col overflow-hidden rounded-2xl border border-stone-200/80 bg-white text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus-visible:ring-4 focus-visible:ring-accent-100 focus-visible:outline-none"
+      >
+        {cover ? (
+          <div className="relative aspect-[4/3] w-full overflow-hidden bg-stone-100">
+            <img
+              src={getPhotoUrl(cover.id, 'thumb')}
+              alt={gathering.title || gathering.place}
+              loading="lazy"
+              decoding="async"
+              className="size-full object-cover transition duration-300 group-hover:scale-[1.03]"
+            />
+            {extraPhotos > 0 && (
+              <span className="absolute right-2.5 bottom-2.5 inline-flex items-center gap-1 rounded-full bg-black/60 px-2.5 py-1 text-xs font-semibold text-white backdrop-blur-sm">
+                <Camera className="size-3.5" aria-hidden="true" />+{extraPhotos}
+              </span>
+            )}
+          </div>
+        ) : (
+          <div className="flex items-center gap-3 border-b border-accent-100 bg-linear-to-br from-accent-50 to-amber-50 px-4 py-4">
+            <div className="flex size-14 shrink-0 flex-col items-center justify-center rounded-xl bg-white text-accent-600 shadow-sm">
+              {parsed ? (
+                <>
+                  <span className="text-[11px] leading-none font-medium text-accent-500">{parsed.month}월</span>
+                  <span className="mt-0.5 text-xl leading-none font-bold">{parsed.day}</span>
+                </>
+              ) : (
+                <CalendarDays className="size-6" aria-hidden="true" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <p className="truncate text-xs font-medium text-accent-600">
+                {parsed ? `${parsed.year}년 · ${parsed.weekday}요일` : gathering.metAt}
+              </p>
+              <p className="mt-0.5 truncate font-semibold text-ink">{gathering.place}</p>
+            </div>
+          </div>
+        )}
+
+        <div className="flex min-w-0 flex-1 flex-col gap-2.5 p-4">
+          <div className="min-w-0">
+            <p className="flex items-center gap-1.5 text-xs font-medium text-stone-500">
+              <CalendarDays className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">{formatMetAt(gathering.metAt)}</span>
+            </p>
+            {gathering.title && (
+              <h3 className="mt-1.5 line-clamp-2 text-base font-bold text-ink">{gathering.title}</h3>
+            )}
+            <p className="mt-1 flex items-center gap-1.5 text-sm text-stone-700">
+              <MapPin className="size-4 shrink-0 text-accent-500" aria-hidden="true" />
+              <span className="truncate">{gathering.place}</span>
+            </p>
+          </div>
+
+          {gathering.attendees.length > 0 && (
+            <ul className="flex flex-wrap gap-1.5" aria-label="참석자">
+              {gathering.attendees.slice(0, 8).map((name) => (
+                <li
+                  key={name}
+                  className="max-w-full truncate rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-medium text-stone-700"
+                >
+                  {name}
+                </li>
+              ))}
+              {gathering.attendees.length > 8 && (
+                <li className="rounded-full bg-stone-100 px-2.5 py-0.5 text-xs text-stone-500">
+                  +{gathering.attendees.length - 8}
+                </li>
+              )}
+            </ul>
+          )}
+
+          {gathering.menus.length > 0 && (
+            <ul className="flex flex-wrap items-center gap-1.5" aria-label="먹은 메뉴">
+              <li aria-hidden="true">
+                <UtensilsCrossed className="size-3.5 text-accent-500" />
+              </li>
+              {gathering.menus.slice(0, 6).map((menu) => (
+                <li
+                  key={menu}
+                  className="max-w-full truncate rounded-md bg-accent-50 px-2 py-0.5 text-xs font-medium text-accent-700"
+                >
+                  #{menu}
+                </li>
+              ))}
+              {gathering.menus.length > 6 && (
+                <li className="text-xs text-stone-500">외 {gathering.menus.length - 6}개</li>
+              )}
+            </ul>
+          )}
+
+          {gathering.memo && (
+            <p className="line-clamp-2 text-sm leading-relaxed whitespace-pre-line text-stone-500">
+              {gathering.memo}
+            </p>
+          )}
+        </div>
+      </button>
+    </article>
+  );
+}

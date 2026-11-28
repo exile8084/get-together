@@ -1,0 +1,534 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ChangeEvent } from 'react';
+import {
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  ImagePlus,
+  LoaderCircle,
+  MapPin,
+  Pencil,
+  Trash2,
+  UserRound,
+  Users,
+  UtensilsCrossed,
+  X,
+} from 'lucide-react';
+import { ApiError, deleteGathering, deletePhoto, getPhotoUrl, uploadPhoto } from '../api';
+import type { Gathering, Photo } from '../types';
+import { formatMetAt } from './GatheringCard';
+
+interface GatheringDetailModalProps {
+  gathering: Gathering;
+  onClose: () => void;
+  onEdit: (gathering: Gathering) => void;
+  onChange: (gathering: Gathering) => void;
+  onDeleted: (id: number) => void;
+  onToast: (message: string, type?: 'success' | 'error') => void;
+  onError: (error: unknown) => void;
+}
+
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatIsoDateTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+interface UploadState {
+  done: number;
+  total: number;
+  current: number;
+}
+
+export default function GatheringDetailModal({
+  gathering,
+  onClose,
+  onEdit,
+  onChange,
+  onDeleted,
+  onToast,
+  onError,
+}: GatheringDetailModalProps) {
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [upload, setUpload] = useState<UploadState | null>(null);
+  const [deletingPhotoId, setDeletingPhotoId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const gatheringRef = useRef(gathering);
+  gatheringRef.current = gathering;
+
+  const photos = gathering.photos;
+  const busy = upload !== null || deleting;
+
+  useEffect(() => {
+    if (lightboxIndex !== null && lightboxIndex >= photos.length) {
+      setLightboxIndex(photos.length > 0 ? photos.length - 1 : null);
+    }
+  }, [lightboxIndex, photos.length]);
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'Escape' && lightboxIndex === null && !busy) onClose();
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lightboxIndex, busy, onClose]);
+
+  async function handleFiles(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    if (files.length === 0) return;
+
+    setUpload({ done: 0, total: files.length, current: 0 });
+    let success = 0;
+    const failures: string[] = [];
+    for (let i = 0; i < files.length; i += 1) {
+      const file = files[i];
+      if (!file) continue;
+      setUpload({ done: i, total: files.length, current: 0 });
+      try {
+        const photo = await uploadPhoto(gathering.id, file, (ratio) =>
+          setUpload({ done: i, total: files.length, current: ratio }),
+        );
+        success += 1;
+        const latest = gatheringRef.current;
+        onChange({ ...latest, photos: [...latest.photos, photo] });
+      } catch (err) {
+        failures.push(err instanceof Error ? err.message : `'${file.name}' 업로드 실패`);
+        if (err instanceof ApiError && err.status === 401) {
+          onError(err);
+          break;
+        }
+      }
+    }
+    setUpload(null);
+    if (failures.length === 0) {
+      onToast(`사진 ${success}장을 추가했습니다.`);
+    } else {
+      onToast(`${success}장 추가, ${failures.length}장 실패: ${failures[0]}`, 'error');
+    }
+  }
+
+  async function handleDeletePhoto(photo: Photo) {
+    if (!window.confirm('이 사진을 삭제할까요? 삭제한 사진은 되돌릴 수 없습니다.')) return;
+    setDeletingPhotoId(photo.id);
+    try {
+      await deletePhoto(photo.id);
+      const latest = gatheringRef.current;
+      onChange({ ...latest, photos: latest.photos.filter((p) => p.id !== photo.id) });
+      onToast('사진을 삭제했습니다.');
+    } catch (err) {
+      onError(err);
+    } finally {
+      setDeletingPhotoId(null);
+    }
+  }
+
+  async function handleDeleteGathering() {
+    const label = gathering.title || gathering.place;
+    const photoNote = photos.length > 0 ? `\n첨부된 사진 ${photos.length}장도 함께 삭제됩니다.` : '';
+    if (!window.confirm(`'${label}' 모임 기록을 삭제할까요?${photoNote}`)) return;
+    setDeleting(true);
+    try {
+      await deleteGathering(gathering.id);
+      onDeleted(gathering.id);
+    } catch (err) {
+      onError(err);
+      setDeleting(false);
+    }
+  }
+
+  const uploadPercent = upload ? Math.round(((upload.done + upload.current) / upload.total) * 100) : 0;
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-end justify-center bg-stone-900/50 backdrop-blur-[2px] sm:items-center sm:p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onClose();
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="gathering-detail-title"
+    >
+      <div className="animate-sheet-in flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-paper shadow-xl sm:rounded-3xl">
+        {/* 헤더 */}
+        <div className="flex items-start gap-3 border-b border-stone-200 bg-white px-4 py-3.5 sm:px-6">
+          <div className="min-w-0 flex-1">
+            <p className="flex items-center gap-1.5 text-xs font-medium text-accent-600">
+              <CalendarDays className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">{formatMetAt(gathering.metAt)}</span>
+            </p>
+            <h2 id="gathering-detail-title" className="mt-1 text-lg font-bold break-words text-ink">
+              {gathering.title || gathering.place}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={busy}
+            className="-mr-1 flex size-9 shrink-0 items-center justify-center rounded-full text-stone-500 transition hover:bg-stone-100 disabled:opacity-40"
+            aria-label="닫기"
+          >
+            <X className="size-5" />
+          </button>
+        </div>
+
+        {/* 본문 */}
+        <div className="scrollbar-thin flex-1 overflow-x-hidden overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
+          <section className="space-y-3 rounded-2xl border border-stone-200/80 bg-white p-4">
+            <p className="flex items-start gap-2 text-sm text-stone-700">
+              <MapPin className="mt-0.5 size-4 shrink-0 text-accent-500" aria-hidden="true" />
+              <span className="min-w-0 break-words">{gathering.place}</span>
+            </p>
+
+            {gathering.attendees.length > 0 && (
+              <div className="flex items-start gap-2">
+                <Users className="mt-1 size-4 shrink-0 text-accent-500" aria-hidden="true" />
+                <ul className="flex min-w-0 flex-wrap gap-1.5" aria-label="참석자">
+                  {gathering.attendees.map((name) => (
+                    <li
+                      key={name}
+                      className="max-w-full truncate rounded-full bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-700"
+                    >
+                      {name}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {gathering.menus.length > 0 && (
+              <div className="flex items-start gap-2">
+                <UtensilsCrossed className="mt-1 size-4 shrink-0 text-accent-500" aria-hidden="true" />
+                <ul className="flex min-w-0 flex-wrap gap-1.5" aria-label="먹은 메뉴">
+                  {gathering.menus.map((menu) => (
+                    <li
+                      key={menu}
+                      className="max-w-full truncate rounded-md bg-accent-50 px-2 py-1 text-xs font-medium text-accent-700"
+                    >
+                      #{menu}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {gathering.memo && (
+              <p className="border-t border-stone-100 pt-3 text-sm leading-relaxed break-words whitespace-pre-wrap text-stone-700">
+                {gathering.memo}
+              </p>
+            )}
+          </section>
+
+          {/* 사진 갤러리 */}
+          <section className="mt-4">
+            <div className="mb-2.5 flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-stone-700">
+                사진 <span className="text-stone-400">{photos.length}</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={busy}
+                className="inline-flex items-center gap-1.5 rounded-full bg-accent-500 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-accent-600 disabled:opacity-50"
+              >
+                <ImagePlus className="size-3.5" aria-hidden="true" />
+                사진 추가
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*,.heic,.heif"
+                multiple
+                className="hidden"
+                onChange={handleFiles}
+              />
+            </div>
+
+            {upload && (
+              <div className="mb-3 rounded-xl border border-accent-100 bg-accent-50 px-3 py-2.5" aria-live="polite">
+                <div className="flex items-center justify-between gap-2 text-xs font-medium text-accent-700">
+                  <span className="flex items-center gap-1.5">
+                    <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+                    업로드 중 ({Math.min(upload.done + 1, upload.total)}/{upload.total})
+                  </span>
+                  <span>{uploadPercent}%</span>
+                </div>
+                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-accent-100">
+                  <div
+                    className="h-full rounded-full bg-accent-500 transition-[width] duration-200"
+                    style={{ width: `${uploadPercent}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {photos.length === 0 ? (
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={busy}
+                className="flex w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-stone-300 bg-white py-8 text-sm text-stone-500 transition hover:border-accent-300 hover:text-accent-600"
+              >
+                <ImagePlus className="size-6" aria-hidden="true" />
+                아직 사진이 없어요. 추억을 남겨보세요!
+              </button>
+            ) : (
+              <ul className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 sm:gap-2">
+                {photos.map((photo, index) => (
+                  <li key={photo.id} className="group relative aspect-square overflow-hidden rounded-xl bg-stone-200">
+                    <button
+                      type="button"
+                      onClick={() => setLightboxIndex(index)}
+                      className="size-full"
+                      aria-label={`사진 ${index + 1} 크게 보기`}
+                    >
+                      <img
+                        src={getPhotoUrl(photo.id, 'thumb')}
+                        alt={photo.caption || photo.originalName}
+                        loading="lazy"
+                        decoding="async"
+                        className="size-full object-cover transition group-hover:scale-[1.04]"
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeletePhoto(photo)}
+                      disabled={busy || deletingPhotoId !== null}
+                      className="absolute top-1 right-1 flex size-7 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition hover:bg-red-600 disabled:opacity-50"
+                      aria-label="사진 삭제"
+                    >
+                      {deletingPhotoId === photo.id ? (
+                        <LoaderCircle className="size-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="size-3.5" />
+                      )}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {/* 작성 정보 */}
+          <section className="mt-4 space-y-1 text-xs text-stone-400">
+            {gathering.createdByName && (
+              <p className="flex items-center gap-1.5">
+                <UserRound className="size-3.5 shrink-0" aria-hidden="true" />
+                작성: {gathering.createdByName}
+                {formatIsoDateTime(gathering.createdAt) && ` · ${formatIsoDateTime(gathering.createdAt)}`}
+              </p>
+            )}
+            {gathering.updatedByName && gathering.updatedAt !== gathering.createdAt && (
+              <p className="flex items-center gap-1.5">
+                <Pencil className="size-3.5 shrink-0" aria-hidden="true" />
+                최종 수정: {gathering.updatedByName}
+                {formatIsoDateTime(gathering.updatedAt) && ` · ${formatIsoDateTime(gathering.updatedAt)}`}
+              </p>
+            )}
+          </section>
+        </div>
+
+        {/* 하단 버튼 */}
+        <div className="flex gap-2 border-t border-stone-200 bg-white px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
+          <button
+            type="button"
+            onClick={handleDeleteGathering}
+            disabled={busy}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-200 px-4 py-2.5 text-sm font-semibold text-red-600 transition hover:bg-red-50 disabled:opacity-50"
+          >
+            {deleting ? (
+              <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Trash2 className="size-4" aria-hidden="true" />
+            )}
+            삭제
+          </button>
+          <button
+            type="button"
+            onClick={() => onEdit(gathering)}
+            disabled={busy}
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-ink px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-stone-700 disabled:opacity-50"
+          >
+            <Pencil className="size-4" aria-hidden="true" />
+            수정하기
+          </button>
+        </div>
+      </div>
+
+      {lightboxIndex !== null && photos[lightboxIndex] && (
+        <Lightbox
+          photos={photos}
+          index={lightboxIndex}
+          onIndexChange={setLightboxIndex}
+          onClose={() => setLightboxIndex(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+interface LightboxProps {
+  photos: Photo[];
+  index: number;
+  onIndexChange: (index: number) => void;
+  onClose: () => void;
+}
+
+function Lightbox({ photos, index, onIndexChange, onClose }: LightboxProps) {
+  const photo = photos[index];
+  const total = photos.length;
+  const touchStartX = useRef<number | null>(null);
+  const [loaded, setLoaded] = useState(false);
+
+  const prev = useCallback(() => {
+    if (total > 1) onIndexChange((index - 1 + total) % total);
+  }, [index, total, onIndexChange]);
+
+  const next = useCallback(() => {
+    if (total > 1) onIndexChange((index + 1) % total);
+  }, [index, total, onIndexChange]);
+
+  useEffect(() => {
+    setLoaded(false);
+  }, [photo?.id]);
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        onClose();
+      } else if (event.key === 'ArrowLeft') {
+        prev();
+      } else if (event.key === 'ArrowRight') {
+        next();
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [prev, next, onClose]);
+
+  if (!photo) return null;
+
+  const resolution = photo.width > 0 && photo.height > 0 ? `${photo.width} × ${photo.height}` : '해상도 정보 없음';
+
+  return (
+    <div
+      className="animate-fade-in fixed inset-0 z-50 flex flex-col bg-black/95 text-white"
+      role="dialog"
+      aria-modal="true"
+      aria-label="사진 뷰어"
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="flex items-center justify-between gap-2 px-3 py-2.5 pt-[max(0.625rem,env(safe-area-inset-top))]">
+        <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-medium tabular-nums">
+          {index + 1} / {total}
+        </span>
+        <button
+          type="button"
+          onClick={onClose}
+          className="flex size-10 items-center justify-center rounded-full bg-white/10 transition hover:bg-white/20"
+          aria-label="닫기"
+        >
+          <X className="size-5" />
+        </button>
+      </div>
+
+      <div
+        className="relative flex min-h-0 flex-1 items-center justify-center px-2"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+        onTouchStart={(e) => {
+          touchStartX.current = e.touches[0]?.clientX ?? null;
+        }}
+        onTouchEnd={(e) => {
+          const start = touchStartX.current;
+          const end = e.changedTouches[0]?.clientX;
+          touchStartX.current = null;
+          if (start === null || end === undefined) return;
+          const dx = end - start;
+          if (Math.abs(dx) > 50) {
+            if (dx > 0) prev();
+            else next();
+          }
+        }}
+      >
+        {!loaded && (
+          <LoaderCircle className="absolute size-8 animate-spin text-white/50" aria-hidden="true" />
+        )}
+        <img
+          key={photo.id}
+          src={getPhotoUrl(photo.id, 'thumb')}
+          alt={photo.caption || photo.originalName}
+          onLoad={() => setLoaded(true)}
+          onError={() => setLoaded(true)}
+          className={`max-h-full max-w-full object-contain transition-opacity duration-200 select-none ${loaded ? 'opacity-100' : 'opacity-0'}`}
+          draggable={false}
+        />
+
+        {total > 1 && (
+          <>
+            <button
+              type="button"
+              onClick={prev}
+              className="absolute top-1/2 left-2 flex size-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 transition hover:bg-black/60 sm:left-4"
+              aria-label="이전 사진"
+            >
+              <ChevronLeft className="size-6" />
+            </button>
+            <button
+              type="button"
+              onClick={next}
+              className="absolute top-1/2 right-2 flex size-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 transition hover:bg-black/60 sm:right-4"
+              aria-label="다음 사진"
+            >
+              <ChevronRight className="size-6" />
+            </button>
+          </>
+        )}
+      </div>
+
+      <div className="px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="mx-auto flex max-w-2xl flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0 text-xs text-white/70">
+            <p className="truncate font-medium text-white/90">{photo.originalName}</p>
+            <p className="mt-0.5">
+              원본 {resolution} · {formatFileSize(photo.fileSize)}
+              {photo.uploadedByName && ` · ${photo.uploadedByName}`}
+            </p>
+          </div>
+          <div className="flex shrink-0 gap-2">
+            <a
+              href={getPhotoUrl(photo.id, 'original')}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-white/10 px-3.5 py-2 text-sm font-medium transition hover:bg-white/20 sm:flex-none"
+            >
+              <ExternalLink className="size-4" aria-hidden="true" />
+              원본 보기
+            </a>
+            <a
+              href={getPhotoUrl(photo.id, 'original', true)}
+              download={photo.originalName}
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-accent-500 px-3.5 py-2 text-sm font-semibold transition hover:bg-accent-600 sm:flex-none"
+            >
+              <Download className="size-4" aria-hidden="true" />
+              원본 다운로드
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

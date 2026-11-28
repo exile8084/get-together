@@ -1,0 +1,201 @@
+// api/index.php?action=... 호출 래퍼
+// 상대 경로를 사용해 웹 루트(/)와 하위 폴더(/get-together/) 배포 모두 호환한다.
+import { createOptimizedThumb } from './imageUtils';
+import type { Gathering, GatheringInput, Member, MemberUpdateInput, Photo, SessionData } from './types';
+
+const API_BASE = './api/index.php';
+
+/** 원본 사진 최대 용량 (서버 MAX_ORIGINAL_BYTES와 동일) */
+export const MAX_ORIGINAL_BYTES = 26214400;
+/** 썸네일 최대 용량 (서버 MAX_THUMB_BYTES와 동일) */
+const MAX_THUMB_BYTES = 2097152;
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+function actionUrl(action: string, params: Record<string, string> = {}): string {
+  const search = new URLSearchParams({ action, ...params });
+  return `${API_BASE}?${search.toString()}`;
+}
+
+async function parseResponse<T>(res: Response): Promise<T> {
+  let data: unknown = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  if (!res.ok) {
+    const message =
+      data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
+        ? data.error
+        : `요청에 실패했습니다. (${res.status})`;
+    throw new ApiError(res.status, message);
+  }
+  if (data === null) throw new ApiError(res.status, '서버 응답을 해석할 수 없습니다.');
+  return data as T;
+}
+
+async function request<T>(action: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(actionUrl(action), {
+      method: body === undefined ? 'GET' : 'POST',
+      credentials: 'same-origin',
+      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      cache: 'no-store',
+    });
+  } catch {
+    throw new ApiError(0, '서버에 연결할 수 없습니다. 네트워크 상태를 확인해 주세요.');
+  }
+  return parseResponse<T>(res);
+}
+
+// ---------------------------------------------------------------------------
+// 세션
+// ---------------------------------------------------------------------------
+
+export function getSession(): Promise<SessionData> {
+  return request<SessionData>('session');
+}
+
+export function login(password: string): Promise<SessionData> {
+  return request<SessionData>('login', { password });
+}
+
+export async function logout(): Promise<void> {
+  await request<{ ok: true }>('logout', {});
+}
+
+// ---------------------------------------------------------------------------
+// 모임
+// ---------------------------------------------------------------------------
+
+export async function getGatherings(): Promise<Gathering[]> {
+  const data = await request<{ ok: true; gatherings: Gathering[] }>('gatherings');
+  return data.gatherings;
+}
+
+export async function createGathering(input: GatheringInput): Promise<Gathering> {
+  const data = await request<{ ok: true; gathering: Gathering }>('create_gathering', input);
+  return data.gathering;
+}
+
+export async function updateGathering(id: number, input: GatheringInput): Promise<Gathering> {
+  const data = await request<{ ok: true; gathering: Gathering }>('update_gathering', { id, ...input });
+  return data.gathering;
+}
+
+export async function deleteGathering(id: number): Promise<void> {
+  await request<{ ok: true }>('delete_gathering', { id });
+}
+
+// ---------------------------------------------------------------------------
+// 사진
+// ---------------------------------------------------------------------------
+
+/**
+ * 사진 한 장을 업로드한다.
+ * 원본 파일은 그대로 전송하고, 브라우저에서 만든 최적화 썸네일을 함께 전송한다.
+ * (썸네일 생성에 실패하면 원본만 전송하며, 서버는 표시 시 원본으로 대체한다.)
+ */
+export async function uploadPhoto(
+  gatheringId: number,
+  file: File,
+  onProgress?: (ratio: number) => void,
+): Promise<Photo> {
+  if (file.size > MAX_ORIGINAL_BYTES) {
+    throw new ApiError(413, `'${file.name}' 파일이 25MB를 초과합니다.`);
+  }
+  const { thumbBlob, width, height } = await createOptimizedThumb(file);
+
+  const form = new FormData();
+  form.append('gatheringId', String(gatheringId));
+  form.append('caption', '');
+  form.append('width', String(width));
+  form.append('height', String(height));
+  form.append('original', file, file.name);
+  if (thumbBlob && thumbBlob.size <= MAX_THUMB_BYTES) {
+    form.append('thumb', thumbBlob, 'thumb.jpg');
+  }
+
+  return new Promise<Photo>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', actionUrl('upload_photo'));
+    xhr.withCredentials = true;
+    xhr.responseType = 'text';
+    xhr.upload.onprogress = (event) => {
+      if (onProgress && event.lengthComputable && event.total > 0) {
+        onProgress(Math.min(1, event.loaded / event.total));
+      }
+    };
+    xhr.onload = () => {
+      let data: unknown = null;
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch {
+        data = null;
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && data && typeof data === 'object' && 'photo' in data) {
+        onProgress?.(1);
+        resolve((data as { photo: Photo }).photo);
+        return;
+      }
+      const message =
+        data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
+          ? data.error
+          : xhr.status === 413
+            ? '업로드 용량이 너무 큽니다.'
+            : `사진 업로드에 실패했습니다. (${xhr.status})`;
+      reject(new ApiError(xhr.status, message));
+    };
+    xhr.onerror = () => reject(new ApiError(0, '사진 업로드 중 네트워크 오류가 발생했습니다.'));
+    xhr.onabort = () => reject(new ApiError(0, '사진 업로드가 취소되었습니다.'));
+    xhr.send(form);
+  });
+}
+
+export async function deletePhoto(id: string): Promise<void> {
+  await request<{ ok: true }>('delete_photo', { id });
+}
+
+export function getPhotoUrl(id: string, variant: 'thumb' | 'original', download?: boolean): string {
+  const params: Record<string, string> = { id, variant };
+  if (download) params.download = '1';
+  return actionUrl('photo', params);
+}
+
+// ---------------------------------------------------------------------------
+// 계정 / 관리자
+// ---------------------------------------------------------------------------
+
+export async function changeMyPassword(currentPassword: string, newPassword: string): Promise<void> {
+  await request<{ ok: true }>('change_my_password', { currentPassword, newPassword });
+}
+
+export async function updateAppTitle(appTitle: string): Promise<string> {
+  const data = await request<{ ok: true; appTitle: string }>('update_app_title', { appTitle });
+  return data.appTitle;
+}
+
+export async function createMember(name: string, password: string, isAdmin: boolean): Promise<Member> {
+  const data = await request<{ ok: true; member: Member }>('create_member', { name, password, isAdmin });
+  return data.member;
+}
+
+export async function updateMember(input: MemberUpdateInput): Promise<Member> {
+  const data = await request<{ ok: true; member: Member }>('update_member', input);
+  return data.member;
+}
+
+export async function deleteMember(id: number): Promise<void> {
+  await request<{ ok: true }>('delete_member', { id });
+}
