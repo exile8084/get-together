@@ -388,8 +388,8 @@ function parseDecision(stdout) {
 async function requestPlan(feedback) {
   const { stdout } = await run(
     AGY_BIN,
-    ['-p', '--output-format', 'json', '--disable-slash-commands', '--mode', 'plan'],
-    { input: buildPlanPrompt(feedback), timeoutMs: AGY_TIMEOUT_MS, label: 'agy' },
+    ['--output-format', 'json', '--disable-slash-commands', '-p', buildPlanPrompt(feedback)],
+    { timeoutMs: AGY_TIMEOUT_MS, label: 'agy' },
   );
   const plan = parseDecision(stdout);
   if (!plan) log(`agy 응답 해석 실패: ${tail(stdout)}`);
