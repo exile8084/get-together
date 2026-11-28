@@ -540,9 +540,16 @@ async function processFeedback(feedback) {
 
     const deploySha = await waitForDeploy(previousDeploySha);
     log(`#${id} deploy 브랜치 갱신: ${deploySha.slice(0, 7)}`);
-    const pull = await ssh(`PATH="$PATH:/usr/local/bin" git -C ${NAS_APP_DIR} pull`);
+    // Windows OpenSSH는 원격 명령이 성공해도 종료 중 "close - IO is still pending on closed socket"으로
+    // 비정상 종료할 수 있어, 종료 코드 대신 pull 성공 시에만 출력되는 표식으로 판단한다.
+    const pull = await ssh(`PATH="$PATH:/usr/local/bin" git -C ${NAS_APP_DIR} pull && echo __PULL_OK__`, {
+      allowFail: true,
+    });
+    if (!/^__PULL_OK__$/m.test(pull.stdout)) {
+      throw new Error(`NAS git pull 실패 (종료 코드 ${pull.code}): ${tail(pull.stderr || pull.stdout)}`);
+    }
     deployed = true;
-    log(`#${id} NAS 배포 완료: ${tail(pull.stdout)}`);
+    log(`#${id} NAS 배포 완료: ${tail(pull.stdout.replace(/^__PULL_OK__$/m, ''))}`);
 
     await updateFeedbackStatus(id, 'done', summary, commitSha);
     return true;
