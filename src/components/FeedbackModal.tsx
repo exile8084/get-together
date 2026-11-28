@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Bot, CircleAlert, LoaderCircle, RefreshCw, Send, Trash2, X } from 'lucide-react';
-import { ApiError, createFeedback, deleteFeedback, getFeedbacks } from '../api';
+import { ApiError, createFeedback, deleteFeedback, getFeedbacks, updateFeedbackStatus } from '../api';
 import type { Feedback, FeedbackStatus, Me } from '../types';
 
 interface FeedbackModalProps {
@@ -21,6 +21,9 @@ const STATUS_BADGES: Record<FeedbackStatus, { label: string; className: string }
   needs_review: { label: '검토 필요', className: 'bg-purple-100 text-purple-700' },
   rejected: { label: '보류', className: 'bg-stone-200 text-stone-600' },
 };
+
+// 관리자가 직접 지정할 수 있는 상태 ('처리 중'은 자동 처리 전용)
+const ADMIN_STATUSES: FeedbackStatus[] = ['open', 'done', 'needs_review', 'rejected'];
 
 const inputClass =
   'w-full min-w-0 rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-base text-ink outline-none transition placeholder:text-stone-400 focus:border-accent-400 focus:ring-4 focus:ring-accent-100 disabled:bg-stone-100';
@@ -46,6 +49,7 @@ export default function FeedbackModal({ me, onClose, onToast, onError }: Feedbac
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [updatingId, setUpdatingId] = useState<number | null>(null);
 
   const loadFeedbacks = useCallback(async () => {
     setLoading(true);
@@ -117,6 +121,22 @@ export default function FeedbackModal({ me, onClose, onToast, onError }: Feedbac
       if (err instanceof ApiError && err.status === 404) void loadFeedbacks();
     } finally {
       setDeletingId(null);
+    }
+  }
+
+  async function handleStatusChange(feedback: Feedback, status: FeedbackStatus) {
+    if (updatingId !== null || feedback.status === status) return;
+    setUpdatingId(feedback.id);
+    try {
+      const updated = await updateFeedbackStatus(feedback.id, status);
+      setFeedbacks((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
+      onToast(`요청 상태를 '${STATUS_BADGES[status].label}'로 변경했습니다.`);
+    } catch (err) {
+      onError(err);
+      // 이미 삭제된 요청이면 목록을 다시 불러온다
+      if (err instanceof ApiError && err.status === 404) void loadFeedbacks();
+    } finally {
+      setUpdatingId(null);
     }
   }
 
@@ -250,6 +270,9 @@ export default function FeedbackModal({ me, onClose, onToast, onError }: Feedbac
                     deleting={deletingId === feedback.id}
                     disabled={deletingId !== null}
                     onDelete={() => void handleDelete(feedback)}
+                    canChangeStatus={me.isAdmin}
+                    updating={updatingId === feedback.id}
+                    onStatusChange={(status) => void handleStatusChange(feedback, status)}
                   />
                 ))}
               </ul>
@@ -267,9 +290,21 @@ interface FeedbackItemProps {
   deleting: boolean;
   disabled: boolean;
   onDelete: () => void;
+  canChangeStatus: boolean;
+  updating: boolean;
+  onStatusChange: (status: FeedbackStatus) => void;
 }
 
-function FeedbackItem({ feedback, canDelete, deleting, disabled, onDelete }: FeedbackItemProps) {
+function FeedbackItem({
+  feedback,
+  canDelete,
+  deleting,
+  disabled,
+  onDelete,
+  canChangeStatus,
+  updating,
+  onStatusChange,
+}: FeedbackItemProps) {
   const badge = STATUS_BADGES[feedback.status];
   return (
     <li className={cardClass}>
@@ -321,6 +356,36 @@ function FeedbackItem({ feedback, canDelete, deleting, disabled, onDelete }: Fee
           </button>
         )}
       </div>
+
+      {canChangeStatus && (
+        <div
+          className="mt-3 flex min-w-0 flex-wrap items-center gap-1.5 border-t border-stone-100 pt-3"
+          role="group"
+          aria-label={`${feedback.title} 상태 변경`}
+        >
+          <span className="mr-0.5 text-xs font-semibold text-stone-500">상태 변경</span>
+          {ADMIN_STATUSES.map((status) => {
+            const active = feedback.status === status;
+            return (
+              <button
+                key={status}
+                type="button"
+                onClick={() => onStatusChange(status)}
+                disabled={updating || deleting}
+                aria-pressed={active}
+                className={`rounded-lg border px-2 py-1 text-xs font-semibold transition disabled:opacity-60 ${
+                  active
+                    ? 'cursor-default border-accent-500 bg-accent-500 text-white'
+                    : 'border-stone-300 bg-white text-stone-600 hover:bg-stone-100'
+                }`}
+              >
+                {STATUS_BADGES[status].label}
+              </button>
+            );
+          })}
+          {updating && <LoaderCircle className="size-3.5 animate-spin text-accent-500" aria-hidden="true" />}
+        </div>
+      )}
     </li>
   );
 }
