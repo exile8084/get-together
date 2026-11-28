@@ -22,6 +22,7 @@ const IMAGE_TYPES = [
     'image/heif' => 'heif',
 ];
 const ALLOWED_NAME_EXTS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif'];
+const FEEDBACK_STATUSES = ['open', 'in_progress', 'done', 'needs_review', 'rejected'];
 
 // 기존 DB에 누락된 컬럼을 추가할 때 사용하는 정의 (PRIMARY KEY / UNIQUE 컬럼 제외)
 const MIGRATION_COLUMNS = [
@@ -62,6 +63,17 @@ const MIGRATION_COLUMNS = [
         'uploaded_by' => 'INTEGER',
         'uploaded_by_name' => "TEXT NOT NULL DEFAULT ''",
         'created_at' => "TEXT NOT NULL DEFAULT ''",
+    ],
+    'feedbacks' => [
+        'title' => "TEXT NOT NULL DEFAULT ''",
+        'content' => "TEXT NOT NULL DEFAULT ''",
+        'status' => "TEXT NOT NULL DEFAULT 'open'",
+        'ai_note' => "TEXT NOT NULL DEFAULT ''",
+        'commit_sha' => "TEXT NOT NULL DEFAULT ''",
+        'created_by' => 'INTEGER',
+        'created_by_name' => "TEXT NOT NULL DEFAULT ''",
+        'created_at' => "TEXT NOT NULL DEFAULT ''",
+        'updated_at' => "TEXT NOT NULL DEFAULT ''",
     ],
 ];
 
@@ -290,6 +302,18 @@ function init_schema(PDO $pdo)
         uploaded_by_name TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL
     )");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS feedbacks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open',
+        ai_note TEXT NOT NULL DEFAULT '',
+        commit_sha TEXT NOT NULL DEFAULT '',
+        created_by INTEGER,
+        created_by_name TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )");
 
     // 누락 컬럼 추가: 트랜잭션 밖에서 확인 후, 트랜잭션 안에서 다시 확인한다.
     if (count(missing_columns($pdo)) > 0) {
@@ -302,6 +326,7 @@ function init_schema(PDO $pdo)
 
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_gatherings_met_at ON gatherings(met_at DESC, id DESC)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_photos_gathering ON photos(gathering_id, sort_order, created_at)');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_feedbacks_status_id ON feedbacks(status, id DESC)');
 
     $title = $pdo->query("SELECT value FROM settings WHERE key = 'app_title'")->fetch();
     if ($title === false) {
@@ -789,6 +814,28 @@ function read_gathering_input($data)
         'attendees' => read_list($data, 'attendees', '참석자', 30, 50),
         'menus' => read_list($data, 'menus', '메뉴', 50, 50),
     ];
+}
+
+function public_feedback($row)
+{
+    return [
+        'id' => (int)$row['id'],
+        'title' => (string)$row['title'],
+        'content' => (string)$row['content'],
+        'status' => (string)$row['status'],
+        'aiNote' => (string)$row['ai_note'],
+        'commitSha' => (string)$row['commit_sha'],
+        'createdBy' => (int)$row['created_by'],
+        'createdByName' => (string)$row['created_by_name'],
+        'createdAt' => (string)$row['created_at'],
+        'updatedAt' => (string)$row['updated_at'],
+    ];
+}
+
+function fetch_feedback($id)
+{
+    $row = db_one('SELECT * FROM feedbacks WHERE id = ?', [(int)$id]);
+    return $row ? public_feedback($row) : null;
 }
 
 function original_path($id, $ext)
@@ -1353,6 +1400,73 @@ function action_delete_member()
     return ['ok' => true];
 }
 
+function action_feedbacks()
+{
+    require_member();
+    $feedbacks = [];
+    foreach (db_all('SELECT * FROM feedbacks ORDER BY id DESC') as $row) {
+        $feedbacks[] = public_feedback($row);
+    }
+    return ['ok' => true, 'feedbacks' => $feedbacks];
+}
+
+function action_create_feedback()
+{
+    $me = require_member();
+    $data = json_body();
+    $title = read_text($data, 'title', '제목', 1, 80);
+    $content = read_text($data, 'content', '내용', 1, 2000);
+    $id = transaction(function (PDO $pdo) use ($me, $title, $content) {
+        $now = now_iso();
+        $stmt = $pdo->prepare("INSERT INTO feedbacks (title, content, status, created_by, created_by_name, created_at, updated_at) VALUES (?, ?, 'open', ?, ?, ?, ?)");
+        $stmt->execute([$title, $content, $me['id'], $me['name'], $now, $now]);
+        return (int)$pdo->lastInsertId();
+    });
+    return ['ok' => true, 'feedback' => fetch_feedback($id)];
+}
+
+function action_delete_feedback()
+{
+    $me = require_member();
+    $data = json_body();
+    $id = read_id(input_value($data, 'id'));
+    transaction(function (PDO $pdo) use ($me, $id) {
+        $stmt = $pdo->prepare('SELECT created_by FROM feedbacks WHERE id = ?');
+        $stmt->execute([$id]);
+        $cur = $stmt->fetch();
+        if ($cur === false) {
+            fail(404, '개선 요청을 찾을 수 없습니다.');
+        }
+        if ((int)$cur['created_by'] !== $me['id'] && $me['is_admin'] !== 1) {
+            fail(403, '작성자 본인 또는 관리자만 삭제할 수 있습니다.');
+        }
+        $pdo->prepare('DELETE FROM feedbacks WHERE id = ?')->execute([$id]);
+    });
+    return ['ok' => true];
+}
+
+function action_update_feedback_status()
+{
+    require_admin();
+    $data = json_body();
+    $id = read_id(input_value($data, 'id'));
+    $status = input_value($data, 'status');
+    if (!is_string($status) || !in_array($status, FEEDBACK_STATUSES, true)) {
+        fail(400, '상태 값이 올바르지 않습니다.');
+    }
+    // 생략한 항목은 기존 값을 유지한다.
+    $aiNote = has_input($data, 'aiNote') ? read_text($data, 'aiNote', 'AI 처리 결과', 0, 1000) : null;
+    $commitSha = has_input($data, 'commitSha') ? read_text($data, 'commitSha', '커밋 SHA', 0, 40) : null;
+    transaction(function (PDO $pdo) use ($id, $status, $aiNote, $commitSha) {
+        $stmt = $pdo->prepare('UPDATE feedbacks SET status = ?, ai_note = COALESCE(?, ai_note), commit_sha = COALESCE(?, commit_sha), updated_at = ? WHERE id = ?');
+        $stmt->execute([$status, $aiNote, $commitSha, now_iso(), $id]);
+        if ($stmt->rowCount() === 0) {
+            fail(404, '개선 요청을 찾을 수 없습니다.');
+        }
+    });
+    return ['ok' => true, 'feedback' => fetch_feedback($id)];
+}
+
 // ---------------------------------------------------------------------------
 // 라우터
 // ---------------------------------------------------------------------------
@@ -1373,6 +1487,10 @@ $routes = [
     'create_member' => ['POST', 'action_create_member'],
     'update_member' => ['POST', 'action_update_member'],
     'delete_member' => ['POST', 'action_delete_member'],
+    'feedbacks' => ['GET', 'action_feedbacks'],
+    'create_feedback' => ['POST', 'action_create_feedback'],
+    'delete_feedback' => ['POST', 'action_delete_feedback'],
+    'update_feedback_status' => ['POST', 'action_update_feedback_status'],
 ];
 
 try {
