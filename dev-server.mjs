@@ -20,7 +20,7 @@ const MAX_INT_ID = 2147483647;
 const DEFAULT_APP_TITLE = '우리들의 모임';
 const DEFAULT_ADMIN_NAME = '관리자';
 const DEFAULT_ADMIN_PASSWORD = 'admin1234';
-const GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+const GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent';
 const GEMINI_TIMEOUT = 45; // 초
 const MAX_GEMINI_KEY_LEN = 200;
 const MAX_CHAT_MESSAGES = 20;
@@ -1307,7 +1307,7 @@ async function actionAiChat(ctx) {
   const body = JSON.stringify({
     systemInstruction: { parts: [{ text: chatSystemPrompt(me) }] },
     contents: messages.map((m) => ({ role: m.role, parts: [{ text: m.text }] })),
-    generationConfig: { temperature: 0.7, maxOutputTokens: 1500 },
+    generationConfig: { temperature: 0.7, maxOutputTokens: 2048 },
   });
 
   const [status, response] = await geminiPost(apiKey, body);
