@@ -43,6 +43,21 @@ export interface Gathering {
   photos: Photo[];
 }
 
+export type FeedbackStatus = 'open' | 'in_progress' | 'done' | 'needs_review' | 'rejected';
+
+export interface Feedback {
+  id: number;
+  title: string;
+  content: string;
+  status: FeedbackStatus;
+  aiNote: string;
+  commitSha: string;
+  createdBy: number;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type SessionData =
   | {
       ok: true;

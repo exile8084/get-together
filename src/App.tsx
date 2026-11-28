@@ -4,6 +4,7 @@ import {
   Camera,
   CircleAlert,
   CircleCheck,
+  Hammer,
   LoaderCircle,
   LogOut,
   NotebookPen,
@@ -15,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { ApiError, getGatherings, getSession, logout } from './api';
+import FeedbackModal from './components/FeedbackModal';
 import GatheringCard from './components/GatheringCard';
 import GatheringDetailModal from './components/GatheringDetailModal';
 import GatheringFormModal from './components/GatheringFormModal';
@@ -54,6 +56,7 @@ export default function App() {
   const [detailId, setDetailId] = useState<number | null>(null);
   const [form, setForm] = useState<FormState>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
 
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastSeq = useRef(0);
@@ -72,6 +75,7 @@ export default function App() {
     setDetailId(null);
     setForm(null);
     setSettingsOpen(false);
+    setFeedbackOpen(false);
     setSearch('');
     setAttendeeFilter(null);
   }, []);
@@ -146,7 +150,7 @@ export default function App() {
   }, [sessionMemberId, loadGatherings]);
 
   // ---- 모달이 열려 있으면 배경 스크롤 잠금 ----
-  const anyModalOpen = detailId !== null || form !== null || settingsOpen;
+  const anyModalOpen = detailId !== null || form !== null || settingsOpen || feedbackOpen;
   useEffect(() => {
     if (!anyModalOpen) return;
     const prev = document.body.style.overflow;
@@ -215,6 +219,7 @@ export default function App() {
 
   const closeDetail = useCallback(() => setDetailId(null), []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const closeFeedback = useCallback(() => setFeedbackOpen(false), []);
 
   const refreshMembers = useCallback(async () => {
     try {
@@ -306,33 +311,44 @@ export default function App() {
     <div className="min-h-dvh bg-paper">
       {/* 상단 헤더 */}
       <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-paper/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-5xl items-center gap-2 px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-5xl items-center gap-1.5 px-4 py-3 sm:gap-2 sm:px-6">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <BookHeart className="size-6 shrink-0 text-accent-500" aria-hidden="true" />
             <h1 className="truncate text-lg font-bold tracking-tight text-ink">{appTitle}</h1>
           </div>
-          <span className="hidden max-w-[8rem] shrink-0 items-center gap-1 truncate rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-stone-600 ring-1 ring-stone-200 min-[400px]:inline-flex">
+          <span className="hidden max-w-[8rem] shrink-0 items-center gap-1 truncate rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-stone-600 ring-1 ring-stone-200 min-[440px]:inline-flex">
             <UserRound className="size-3.5 shrink-0 text-accent-500" aria-hidden="true" />
             <span className="truncate">{session.me.name}</span>
           </span>
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            className="flex size-9 shrink-0 items-center justify-center rounded-full text-stone-600 transition hover:bg-stone-200/60"
-            aria-label="설정"
-            title="설정"
-          >
-            <Settings className="size-5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleLogout()}
-            className="flex size-9 shrink-0 items-center justify-center rounded-full text-stone-600 transition hover:bg-stone-200/60"
-            aria-label="로그아웃"
-            title="로그아웃"
-          >
-            <LogOut className="size-5" />
-          </button>
+          <div className="flex shrink-0 items-center">
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="flex size-8 shrink-0 items-center justify-center rounded-full text-stone-600 transition hover:bg-stone-200/60 min-[400px]:size-9"
+              aria-label="설정"
+              title="설정"
+            >
+              <Settings className="size-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setFeedbackOpen(true)}
+              className="flex size-8 shrink-0 items-center justify-center rounded-full text-stone-600 transition hover:bg-stone-200/60 min-[400px]:size-9"
+              aria-label="개선 요청"
+              title="개선 요청"
+            >
+              <Hammer className="size-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="flex size-8 shrink-0 items-center justify-center rounded-full text-stone-600 transition hover:bg-stone-200/60 min-[400px]:size-9"
+              aria-label="로그아웃"
+              title="로그아웃"
+            >
+              <LogOut className="size-5" />
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => setForm({ mode: 'create' })}
@@ -537,6 +553,10 @@ export default function App() {
           onToast={showToast}
           onError={handleError}
         />
+      )}
+
+      {feedbackOpen && (
+        <FeedbackModal me={session.me} onClose={closeFeedback} onToast={showToast} onError={handleError} />
       )}
 
       {toastLayer}

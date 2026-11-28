@@ -1,7 +1,16 @@
 // api/index.php?action=... 호출 래퍼
 // 상대 경로를 사용해 웹 루트(/)와 하위 폴더(/get-together/) 배포 모두 호환한다.
 import { createOptimizedThumb } from './imageUtils';
-import type { Gathering, GatheringInput, Member, MemberUpdateInput, Photo, SessionData } from './types';
+import type {
+  Feedback,
+  FeedbackStatus,
+  Gathering,
+  GatheringInput,
+  Member,
+  MemberUpdateInput,
+  Photo,
+  SessionData,
+} from './types';
 
 const API_BASE = './api/index.php';
 
@@ -171,6 +180,34 @@ export function getPhotoUrl(id: string, variant: 'thumb' | 'original', download?
   const params: Record<string, string> = { id, variant };
   if (download) params.download = '1';
   return actionUrl('photo', params);
+}
+
+// ---------------------------------------------------------------------------
+// 개선 요청
+// ---------------------------------------------------------------------------
+
+export async function getFeedbacks(): Promise<Feedback[]> {
+  const data = await request<{ ok: true; feedbacks: Feedback[] }>('feedbacks');
+  return data.feedbacks;
+}
+
+export async function createFeedback(title: string, content: string): Promise<Feedback> {
+  const data = await request<{ ok: true; feedback: Feedback }>('create_feedback', { title, content });
+  return data.feedback;
+}
+
+export async function deleteFeedback(id: number): Promise<void> {
+  await request<{ ok: true }>('delete_feedback', { id });
+}
+
+/** 관리자 전용. `aiNote`·`commitSha`를 생략하면 기존 값을 유지한다. */
+export async function updateFeedbackStatus(
+  id: number,
+  status: FeedbackStatus,
+  options: { aiNote?: string; commitSha?: string } = {},
+): Promise<Feedback> {
+  const data = await request<{ ok: true; feedback: Feedback }>('update_feedback_status', { id, status, ...options });
+  return data.feedback;
 }
 
 // ---------------------------------------------------------------------------
