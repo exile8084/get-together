@@ -20,13 +20,14 @@ const POLL_INTERVAL_MS = 5000;
 
 const STATUS_BADGES: Record<FeedbackStatus, { label: string; className: string }> = {
   open: { label: PHRASES.feedback.status.open, className: 'bg-orange-100 text-orange-700' },
+  reviewing: { label: PHRASES.feedback.status.reviewing, className: 'bg-amber-100 text-amber-800' },
   in_progress: { label: PHRASES.feedback.status.in_progress, className: 'bg-blue-100 text-blue-700' },
   done: { label: PHRASES.feedback.status.done, className: 'bg-emerald-100 text-emerald-700' },
   needs_review: { label: PHRASES.feedback.status.needs_review, className: 'bg-purple-100 text-purple-700' },
   rejected: { label: PHRASES.feedback.status.rejected, className: 'bg-stone-200 text-stone-600' },
 };
 
-// 관리자가 직접 지정할 수 있는 상태 ('처리 중'은 자동 처리 전용)
+// 관리자가 직접 지정할 수 있는 상태 ('판단 중'·'처리 중'은 자동 처리 전용)
 const ADMIN_STATUSES: FeedbackStatus[] = ['open', 'done', 'needs_review', 'rejected'];
 
 const inputClass =
@@ -80,7 +81,9 @@ export default function FeedbackModal({
     void loadFeedbacks();
   }, [loadFeedbacks]);
 
-  const hasActive = feedbacks.some((f) => f.status === 'open' || f.status === 'in_progress');
+  const hasActive = feedbacks.some(
+    (f) => f.status === 'open' || f.status === 'reviewing' || f.status === 'in_progress',
+  );
   const needsReviewCount = feedbacks.filter((f) => f.status === 'needs_review').length;
 
   // 목록을 정상적으로 불러온 뒤의 '검토 필요' 건수를 헤더 배지에 반영한다
@@ -330,6 +333,7 @@ export default function FeedbackModal({
                     canChangeStatus={me.isAdmin}
                     updating={updatingId === feedback.id}
                     onStatusChange={(status) => void handleStatusChange(feedback, status)}
+                    showId={me.isAdmin}
                   />
                 ))}
               </ul>
@@ -350,6 +354,7 @@ interface FeedbackItemProps {
   canChangeStatus: boolean;
   updating: boolean;
   onStatusChange: (status: FeedbackStatus) => void;
+  showId?: boolean;
 }
 
 function FeedbackItem({
@@ -361,6 +366,7 @@ function FeedbackItem({
   canChangeStatus,
   updating,
   onStatusChange,
+  showId,
 }: FeedbackItemProps) {
   const badge = STATUS_BADGES[feedback.status];
   const actionTarget = feedback.title || PHRASES.feedback.defaultTarget;
@@ -370,9 +376,12 @@ function FeedbackItem({
         <span
           className={`mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${badge.className}`}
         >
-          {feedback.status === 'in_progress' && <LoaderCircle className="size-3 animate-spin" aria-hidden="true" />}
+          {(feedback.status === 'reviewing' || feedback.status === 'in_progress') && (
+            <LoaderCircle className="size-3 animate-spin" aria-hidden="true" />
+          )}
           {badge.label}
         </span>
+        {showId && <span className="mt-0.5 shrink-0 font-mono text-xs font-semibold text-stone-400">#{feedback.id}</span>}
         <h4 className="min-w-0 flex-1 font-semibold break-words text-ink">{feedback.title || PHRASES.feedback.titleGenerating}</h4>
       </div>
       <p className="mt-2 text-sm leading-relaxed break-words whitespace-pre-wrap text-stone-700">{feedback.content}</p>

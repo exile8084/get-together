@@ -55,7 +55,7 @@ export interface Gathering {
   photos: Photo[];
 }
 
-export type FeedbackStatus = 'open' | 'in_progress' | 'done' | 'needs_review' | 'rejected';
+export type FeedbackStatus = 'open' | 'reviewing' | 'in_progress' | 'done' | 'needs_review' | 'rejected';
 
 export interface Feedback {
   id: number;

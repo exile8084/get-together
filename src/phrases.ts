@@ -222,6 +222,7 @@ export const PHRASES = {
     statusChangeLabel: (target: string) => `${target} 상태 변경`,
     status: {
       open: '접수됨',
+      reviewing: '판단 중',
       in_progress: '처리 중',
       done: '반영 완료',
       needs_review: '검토 필요',
