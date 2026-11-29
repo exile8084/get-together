@@ -227,8 +227,8 @@ export default function FeedbackModal({
 
         <div className="scrollbar-thin flex-1 space-y-4 overflow-x-hidden overflow-y-auto px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-5">
           <p className="rounded-2xl border border-accent-200 bg-accent-50 p-3.5 text-sm leading-relaxed text-accent-700">
-            원하는 기능이나 개선점을 자유롭게 적어주세요. 단순 UI·편의 기능 개선은 AI가 곧바로 확인해 자동으로
-            반영하며, 중요한 구조·보안 변경은 관리자 검토 후 진행됩니다.
+            원하는 기능이나 개선점을 자유롭게 적어주세요. 기능 추가·개선은 AI가 곧바로 확인해 자동으로 반영하며,
+            개인정보·보안 변경이나 기능 삭제는 관리자 검토 후 진행됩니다.
           </p>
 
           <section className={cardClass}>
