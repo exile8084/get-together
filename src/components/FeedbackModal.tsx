@@ -144,7 +144,6 @@ export default function FeedbackModal({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving || loading) return;
-    if (title.trim() === '') return setFormError('제목을 입력해 주세요.');
     if (content.trim() === '') return setFormError('내용을 입력해 주세요.');
     setSaving(true);
     setFormError('');
@@ -166,7 +165,8 @@ export default function FeedbackModal({
 
   async function handleDelete(feedback: Feedback) {
     if (deletingId !== null) return;
-    if (!window.confirm(`'${feedback.title}' 요청을 삭제할까요?`)) return;
+    const target = feedback.title ? `'${feedback.title}' 요청을` : '이 요청을';
+    if (!window.confirm(`${target} 삭제할까요?`)) return;
     setDeletingId(feedback.id);
     try {
       await deleteFeedback(feedback.id);
@@ -235,12 +235,11 @@ export default function FeedbackModal({
             <form onSubmit={handleSubmit} noValidate className="space-y-3">
               <div>
                 <label htmlFor="fb-title" className={labelClass}>
-                  제목 <span className="text-accent-500">*</span>
+                  제목
                 </label>
                 <input
                   id="fb-title"
                   type="text"
-                  required
                   maxLength={MAX_TITLE_LEN}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
@@ -365,6 +364,7 @@ function FeedbackItem({
   onStatusChange,
 }: FeedbackItemProps) {
   const badge = STATUS_BADGES[feedback.status];
+  const actionTarget = feedback.title || '이 요청';
   return (
     <li className={cardClass}>
       <div className="flex min-w-0 items-start gap-2">
@@ -374,7 +374,7 @@ function FeedbackItem({
           {feedback.status === 'in_progress' && <LoaderCircle className="size-3 animate-spin" aria-hidden="true" />}
           {badge.label}
         </span>
-        <h4 className="min-w-0 flex-1 font-semibold break-words text-ink">{feedback.title}</h4>
+        <h4 className="min-w-0 flex-1 font-semibold break-words text-ink">{feedback.title || '제목 생성 중...'}</h4>
       </div>
       <p className="mt-2 text-sm leading-relaxed break-words whitespace-pre-wrap text-stone-700">{feedback.content}</p>
 
@@ -407,7 +407,7 @@ function FeedbackItem({
             onClick={onDelete}
             disabled={disabled}
             className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 disabled:opacity-60"
-            aria-label={`${feedback.title} 삭제`}
+            aria-label={`${actionTarget} 삭제`}
           >
             {deleting ? (
               <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
@@ -423,7 +423,7 @@ function FeedbackItem({
         <div
           className="mt-3 flex min-w-0 flex-wrap items-center gap-1.5 border-t border-stone-100 pt-3"
           role="group"
-          aria-label={`${feedback.title} 상태 변경`}
+          aria-label={`${actionTarget} 상태 변경`}
         >
           <span className="mr-0.5 text-xs font-semibold text-stone-500">상태 변경</span>
           {ADMIN_STATUSES.map((status) => {

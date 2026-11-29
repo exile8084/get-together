@@ -55,7 +55,7 @@ export default function App() {
   const [listError, setListError] = useState('');
 
   const [search, setSearch] = useState('');
-  const [attendeeFilter, setAttendeeFilter] = useState<string | null>(null);
+  const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
 
   const [detailId, setDetailId] = useState<number | null>(null);
   const [form, setForm] = useState<FormState>(null);
@@ -86,7 +86,7 @@ export default function App() {
     setMembersOpen(false);
     setAiOpen(false);
     setSearch('');
-    setAttendeeFilter(null);
+    setSelectedMembers([]);
   }, []);
 
   // ---- 세션 ----
@@ -172,23 +172,28 @@ export default function App() {
   // ---- 파생 데이터 ----
   const totalPhotos = useMemo(() => gatherings.reduce((sum, g) => sum + g.photos.length, 0), [gatherings]);
 
-  const attendeeChips = useMemo(() => {
+  const activeMembers = useMemo(
+    () => (session?.members.filter((m) => m.isActive) ?? []).sort((a, b) => a.name.localeCompare(b.name, 'ko')),
+    [session?.members],
+  );
+
+  const attendCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const g of gatherings) {
       for (const name of g.attendees) counts.set(name, (counts.get(name) ?? 0) + 1);
     }
-    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko'));
+    return counts;
   }, [gatherings]);
 
   const filtered = useMemo(() => {
     const tokens = normalize(search).split(/\s+/).filter(Boolean);
     return gatherings.filter((g) => {
-      if (attendeeFilter && !g.attendees.includes(attendeeFilter)) return false;
+      if (!selectedMembers.every((name) => g.attendees.includes(name))) return false;
       if (tokens.length === 0) return true;
       const haystack = normalize([g.place, g.title, g.memo, g.metAt, g.endedAt, ...g.menus, ...g.attendees].join('\n'));
       return tokens.every((t) => haystack.includes(t));
     });
-  }, [gatherings, search, attendeeFilter]);
+  }, [gatherings, search, selectedMembers]);
 
   const groupedByYear = useMemo(() => {
     const groups: { year: string; items: Gathering[] }[] = [];
@@ -208,6 +213,10 @@ export default function App() {
   }, [detailId, gatherings, listLoading]);
 
   // ---- 핸들러 ----
+  function toggleMember(name: string) {
+    setSelectedMembers((prev) => (prev.includes(name) ? prev.filter((n) => n !== name) : [...prev, name]));
+  }
+
   function upsertGathering(updated: Gathering) {
     setGatherings((prev) => {
       const exists = prev.some((g) => g.id === updated.id);
@@ -324,7 +333,7 @@ export default function App() {
     );
   }
 
-  const filtering = search.trim() !== '' || attendeeFilter !== null;
+  const filtering = search.trim() !== '' || selectedMembers.length > 0;
   const reviewCount = session.me.isAdmin ? session.needsReviewCount : 0;
 
   return (
@@ -459,27 +468,27 @@ export default function App() {
             )}
           </div>
 
-          {attendeeChips.length > 0 && (
+          {activeMembers.length > 0 && (
             <div className="scrollbar-thin -mx-4 mt-3 flex gap-1.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
               <button
                 type="button"
-                onClick={() => setAttendeeFilter(null)}
-                aria-pressed={attendeeFilter === null}
+                onClick={() => setSelectedMembers([])}
+                aria-pressed={selectedMembers.length === 0}
                 className={`shrink-0 rounded-full border px-3 py-1 text-xs font-semibold transition ${
-                  attendeeFilter === null
+                  selectedMembers.length === 0
                     ? 'border-ink bg-ink text-white'
                     : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-50'
                 }`}
               >
                 전체
               </button>
-              {attendeeChips.map(([name, count]) => {
-                const active = attendeeFilter === name;
+              {activeMembers.map(({ id, name }) => {
+                const active = selectedMembers.includes(name);
                 return (
                   <button
-                    key={name}
+                    key={id}
                     type="button"
-                    onClick={() => setAttendeeFilter(active ? null : name)}
+                    onClick={() => toggleMember(name)}
                     aria-pressed={active}
                     className={`inline-flex max-w-[10rem] shrink-0 items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold transition ${
                       active
@@ -488,7 +497,7 @@ export default function App() {
                     }`}
                   >
                     <span className="truncate">{name}</span>
-                    <span className={active ? 'text-white/80' : 'text-stone-400'}>{count}</span>
+                    <span className={active ? 'text-white/80' : 'text-stone-400'}>{attendCounts.get(name) ?? 0}</span>
                   </button>
                 );
               })}
@@ -534,12 +543,16 @@ export default function App() {
           ) : filtered.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
               <Search className="size-8 text-stone-300" aria-hidden="true" />
-              <p className="text-sm text-stone-600">조건에 맞는 모임이 없어요.</p>
+              <p className="text-sm text-stone-600">
+                {search.trim() === '' && selectedMembers.length > 1
+                  ? '선택한 멤버가 모두 함께한 모임이 없어요.'
+                  : '조건에 맞는 모임이 없어요.'}
+              </p>
               <button
                 type="button"
                 onClick={() => {
                   setSearch('');
-                  setAttendeeFilter(null);
+                  setSelectedMembers([]);
                 }}
                 className="mt-1 text-sm font-semibold text-accent-600 hover:underline"
               >
@@ -631,10 +644,6 @@ export default function App() {
           members={session.members}
           gatherings={gatherings}
           onClose={closeMembers}
-          onSelectMember={(name) => {
-            setAttendeeFilter(name);
-            closeMembers();
-          }}
         />
       )}
 

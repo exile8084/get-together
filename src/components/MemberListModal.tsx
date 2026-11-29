@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from 'react';
-import { ChevronRight, UserRound, X } from 'lucide-react';
+import { UserRound, X } from 'lucide-react';
 import { getAvatarUrl } from '../api';
 import type { Gathering, Me, Member } from '../types';
 
@@ -14,10 +14,9 @@ interface MemberListModalProps {
   members: Member[];
   gatherings: Gathering[];
   onClose: () => void;
-  onSelectMember: (name: string) => void;
 }
 
-export default function MemberListModal({ me, members, gatherings, onClose, onSelectMember }: MemberListModalProps) {
+export default function MemberListModal({ me, members, gatherings, onClose }: MemberListModalProps) {
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.key === 'Escape') onClose();
@@ -66,15 +65,10 @@ export default function MemberListModal({ me, members, gatherings, onClose, onSe
         </div>
 
         <div className="scrollbar-thin flex-1 overflow-x-hidden overflow-y-auto px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-5">
-          <p className="mb-3 text-xs text-stone-400">멤버를 누르면 참석한 모임만 모아 볼 수 있어요.</p>
           <ul className="space-y-2.5">
             {activeMembers.map((member) => (
               <li key={member.id}>
-                <button
-                  type="button"
-                  onClick={() => onSelectMember(member.name)}
-                  className="flex w-full min-w-0 items-center gap-3 rounded-2xl border border-stone-200/80 bg-white p-3 text-left transition hover:border-accent-300 sm:px-4"
-                >
+                <div className="flex w-full min-w-0 items-center gap-3 rounded-2xl border border-stone-200/80 bg-white p-3 sm:px-4">
                   <span className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-accent-100 text-accent-600">
                     {member.avatarId ? (
                       <img
@@ -109,8 +103,7 @@ export default function MemberListModal({ me, members, gatherings, onClose, onSe
                       {formatBirthday(member.birthday) && ` · ${formatBirthday(member.birthday)} 생일`}
                     </span>
                   </span>
-                  <ChevronRight className="size-4 shrink-0 text-stone-400" aria-hidden="true" />
-                </button>
+                </div>
               </li>
             ))}
           </ul>
