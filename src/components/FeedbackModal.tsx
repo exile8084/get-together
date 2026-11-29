@@ -9,6 +9,8 @@ interface FeedbackModalProps {
   onClose: () => void;
   onToast: (message: string, type?: 'success' | 'error') => void;
   onError: (error: unknown) => void;
+  /** 목록이 갱신될 때마다 '검토 필요' 요청 수를 알린다 (관리자 헤더 배지 동기화용) */
+  onNeedsReviewCountChange?: (count: number) => void;
 }
 
 const MAX_TITLE_LEN = 80;
@@ -41,7 +43,13 @@ function formatDate(iso: string): string {
   return d.toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' });
 }
 
-export default function FeedbackModal({ me, onClose, onToast, onError }: FeedbackModalProps) {
+export default function FeedbackModal({
+  me,
+  onClose,
+  onToast,
+  onError,
+  onNeedsReviewCountChange,
+}: FeedbackModalProps) {
   const [feedbacks, setFeedbacks] = useState<Feedback[]>([]);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState('');
@@ -72,6 +80,15 @@ export default function FeedbackModal({ me, onClose, onToast, onError }: Feedbac
   }, [loadFeedbacks]);
 
   const hasActive = feedbacks.some((f) => f.status === 'open' || f.status === 'in_progress');
+  const needsReviewCount = feedbacks.filter((f) => f.status === 'needs_review').length;
+
+  // 목록을 정상적으로 불러온 뒤의 '검토 필요' 건수를 헤더 배지에 반영한다
+  const countChangeRef = useRef(onNeedsReviewCountChange);
+  countChangeRef.current = onNeedsReviewCountChange;
+  useEffect(() => {
+    if (loading || listError || !me.isAdmin) return;
+    countChangeRef.current?.(needsReviewCount);
+  }, [loading, listError, me.isAdmin, needsReviewCount]);
 
   // 처리 대기·진행 중인 요청이 있는 동안 목록을 조용히 갱신한다
   useEffect(() => {

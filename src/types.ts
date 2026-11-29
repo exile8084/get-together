@@ -5,12 +5,22 @@ export interface Member {
   name: string;
   isAdmin: boolean;
   isActive: boolean;
+  nickname: string;
+  /** `YYYY-MM-DD` 또는 빈 문자열 */
+  birthday: string;
+  /** 프로필 사진 ID (`<32자 hex>.<확장자>`, 없으면 빈 문자열) */
+  avatarId: string;
 }
 
 export interface Me {
   id: number;
   name: string;
   isAdmin: boolean;
+  nickname: string;
+  /** `YYYY-MM-DD` 또는 빈 문자열 */
+  birthday: string;
+  /** 프로필 사진 ID (`<32자 hex>.<확장자>`, 없으면 빈 문자열) */
+  avatarId: string;
 }
 
 export interface Photo {
@@ -71,6 +81,8 @@ export type SessionData =
       me: Me;
       members: Member[];
       hasGeminiKey: boolean;
+      /** 관리자에게만 '검토 필요' 개선 요청 수를 제공 (일반 멤버는 0) */
+      needsReviewCount: number;
     };
 
 export type AuthenticatedSession = Extract<SessionData, { authenticated: true }>;

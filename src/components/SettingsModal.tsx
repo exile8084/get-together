@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { ChangeEvent, FormEvent } from 'react';
 import {
+  Camera,
   KeyRound,
   LoaderCircle,
   Save,
@@ -18,9 +19,13 @@ import {
   changeMyPassword,
   createMember,
   deleteMember,
+  deleteMyAvatar,
+  getAvatarUrl,
   updateAppTitle,
   updateGeminiKey,
   updateMember,
+  updateMyProfile,
+  uploadMyAvatar,
 } from '../api';
 import type { Me, Member } from '../types';
 import AiIcon from './AiIcon';
@@ -131,7 +136,7 @@ export default function SettingsModal({
 
         <div className="scrollbar-thin flex-1 space-y-4 overflow-x-hidden overflow-y-auto px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-5">
           {tab === 'account' || !me.isAdmin ? (
-            <AccountSection me={me} onToast={onToast} onError={onError} />
+            <AccountSection me={me} onMembersChanged={onMembersChanged} onToast={onToast} onError={onError} />
           ) : (
             <>
               <AdminNotice />
@@ -171,7 +176,12 @@ function isAuthError(err: unknown): boolean {
   return err instanceof ApiError && (err.status === 401 || err.status === 403);
 }
 
-function AccountSection({ me, onToast, onError }: SectionCommonProps & { me: Me }) {
+function AccountSection({
+  me,
+  onMembersChanged,
+  onToast,
+  onError,
+}: SectionCommonProps & { me: Me; onMembersChanged: () => Promise<void> }) {
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -221,6 +231,8 @@ function AccountSection({ me, onToast, onError }: SectionCommonProps & { me: Me 
           </div>
         </div>
       </section>
+
+      <ProfileSection me={me} onMembersChanged={onMembersChanged} onToast={onToast} onError={onError} />
 
       <section className={cardClass}>
         <h3 className="mb-3 flex items-center gap-1.5 font-semibold text-ink">
@@ -275,6 +287,196 @@ function AccountSection({ me, onToast, onError }: SectionCommonProps & { me: Me 
         </form>
       </section>
     </>
+  );
+}
+
+function todayString(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function ProfileSection({
+  me,
+  onMembersChanged,
+  onToast,
+  onError,
+}: SectionCommonProps & { me: Me; onMembersChanged: () => Promise<void> }) {
+  const [nickname, setNickname] = useState(me.nickname);
+  const [birthday, setBirthday] = useState(me.birthday);
+  const [saving, setSaving] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [error, setError] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
+  const changed = nickname.trim() !== me.nickname || birthday !== me.birthday;
+  const busy = saving || photoBusy;
+
+  function handleFailure(err: unknown, fallback: string) {
+    if (isAuthError(err)) onError(err);
+    else setError(errorMessage(err, fallback));
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || !changed) return;
+    if (Array.from(nickname.trim()).length > 30) return setError('닉네임은 30자 이하로 입력해 주세요.');
+    setSaving(true);
+    setError('');
+    try {
+      const saved = await updateMyProfile(nickname.trim(), birthday);
+      setNickname(saved.nickname);
+      setBirthday(saved.birthday);
+      onToast('프로필을 저장했습니다.');
+      await onMembersChanged();
+    } catch (err) {
+      handleFailure(err, '프로필 저장에 실패했습니다.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || busy) return;
+    if (file.type !== '' && !file.type.startsWith('image/')) return setError('이미지 파일만 선택할 수 있습니다.');
+    setPhotoBusy(true);
+    setError('');
+    try {
+      await uploadMyAvatar(file);
+      onToast('프로필 사진을 변경했습니다.');
+      await onMembersChanged();
+    } catch (err) {
+      handleFailure(err, '프로필 사진 변경에 실패했습니다.');
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+
+  async function handleRemovePhoto() {
+    if (busy || !window.confirm('프로필 사진을 삭제할까요?')) return;
+    setPhotoBusy(true);
+    setError('');
+    try {
+      await deleteMyAvatar();
+      onToast('프로필 사진을 삭제했습니다.');
+      await onMembersChanged();
+    } catch (err) {
+      handleFailure(err, '프로필 사진 삭제에 실패했습니다.');
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+
+  return (
+    <section className={cardClass}>
+      <h3 className="mb-3 flex items-center gap-1.5 font-semibold text-ink">
+        <UserRound className="size-4 text-accent-500" aria-hidden="true" />
+        내 프로필
+      </h3>
+
+      <div className="flex min-w-0 items-center gap-4">
+        <div className="relative flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-full bg-accent-100 text-accent-600 ring-1 ring-stone-200">
+          {me.avatarId ? (
+            <img src={getAvatarUrl(me.avatarId)} alt="내 프로필 사진" className="size-20 rounded-full object-cover" />
+          ) : (
+            <UserRound className="size-9" aria-hidden="true" />
+          )}
+          {photoBusy && (
+            <span className="absolute inset-0 flex items-center justify-center bg-white/70">
+              <LoaderCircle className="size-6 animate-spin text-accent-500" aria-hidden="true" />
+            </span>
+          )}
+        </div>
+        <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            disabled={busy}
+            className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-600 transition hover:bg-stone-100 disabled:opacity-60"
+          >
+            <Camera className="size-3.5" aria-hidden="true" />
+            사진 변경
+          </button>
+          {me.avatarId && (
+            <button
+              type="button"
+              onClick={() => void handleRemovePhoto()}
+              disabled={busy}
+              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 disabled:opacity-60"
+            >
+              <Trash2 className="size-3.5" aria-hidden="true" />
+              사진 삭제
+            </button>
+          )}
+          <p className="w-full text-xs leading-relaxed text-stone-400">사진은 가운데를 정사각형으로 잘라 저장해요.</p>
+        </div>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => void handleFileChange(e)}
+          aria-label="프로필 사진 선택"
+        />
+      </div>
+
+      <form onSubmit={handleSubmit} noValidate className="mt-4 space-y-3">
+        <div>
+          <label htmlFor="profile-nickname" className="mb-1.5 block text-sm font-semibold text-stone-700">
+            닉네임
+          </label>
+          <input
+            id="profile-nickname"
+            type="text"
+            value={nickname}
+            maxLength={30}
+            onChange={(e) => setNickname(e.target.value)}
+            placeholder="별명이나 애칭 (선택)"
+            className={inputClass}
+            disabled={busy}
+          />
+        </div>
+        <div>
+          <label htmlFor="profile-birthday" className="mb-1.5 block text-sm font-semibold text-stone-700">
+            생일
+          </label>
+          <div className="flex min-w-0 gap-2">
+            <input
+              id="profile-birthday"
+              type="date"
+              value={birthday}
+              min="1900-01-01"
+              max={todayString()}
+              onChange={(e) => setBirthday(e.target.value)}
+              className={`${inputClass} appearance-none`}
+              disabled={busy}
+            />
+            {birthday && (
+              <button
+                type="button"
+                onClick={() => setBirthday('')}
+                disabled={busy}
+                className="shrink-0 rounded-xl border border-stone-300 bg-white px-3 text-sm font-semibold text-stone-600 transition hover:bg-stone-100 disabled:opacity-60"
+              >
+                지우기
+              </button>
+            )}
+          </div>
+        </div>
+        {error && (
+          <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="flex justify-end">
+          <button type="submit" disabled={busy || !changed} className={primaryButton}>
+            {saving ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : <Save className="size-4" aria-hidden="true" />}
+            저장
+          </button>
+        </div>
+      </form>
+    </section>
   );
 }
 

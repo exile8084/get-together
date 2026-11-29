@@ -76,6 +76,44 @@ function canvasToBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob 
 }
 
 /**
+ * 프로필 사진용 이미지를 만든다.
+ * 중앙을 정사각형으로 잘라 최대 `maxSize` x `maxSize` JPEG로 변환하며, 실패하면 원본 파일을 그대로 반환한다.
+ */
+export async function createAvatarBlob(file: File, maxSize = 400, quality = 0.85): Promise<Blob> {
+  let decoded: DecodedImage | null = null;
+  try {
+    decoded = (await decodeWithImageBitmap(file)) ?? (await decodeWithImageElement(file));
+    if (!decoded) return file;
+
+    const side = Math.min(decoded.width, decoded.height);
+    const sx = Math.round((decoded.width - side) / 2);
+    const sy = Math.round((decoded.height - side) / 2);
+    const target = Math.max(1, Math.min(maxSize, side));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = target;
+    canvas.height = target;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, target, target);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(decoded.source, sx, sy, side, side, 0, 0, target, target);
+
+    const blob = await canvasToBlob(canvas, quality);
+    canvas.width = 0;
+    canvas.height = 0;
+    return blob ?? file;
+  } catch {
+    return file;
+  } finally {
+    decoded?.release();
+  }
+}
+
+/**
  * 표시용 최적화 JPEG 썸네일을 생성한다.
  * HEIC 등 브라우저가 디코딩하지 못하는 포맷이면 에러 없이 `{ thumbBlob: null, width: 0, height: 0 }`을 반환한다.
  */

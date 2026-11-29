@@ -16,7 +16,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { ApiError, getGatherings, getSession, logout } from './api';
+import { ApiError, getAvatarUrl, getGatherings, getSession, logout } from './api';
 import AiChatModal from './components/AiChatModal';
 import AiIcon from './components/AiIcon';
 import FeedbackModal from './components/FeedbackModal';
@@ -236,6 +236,10 @@ export default function App() {
     setSession((prev) => (prev ? { ...prev, hasGeminiKey } : prev));
   }, []);
 
+  const handleNeedsReviewCountChange = useCallback((needsReviewCount: number) => {
+    setSession((prev) => (prev && prev.needsReviewCount !== needsReviewCount ? { ...prev, needsReviewCount } : prev));
+  }, []);
+
   const refreshMembers = useCallback(async () => {
     try {
       const data = await loadSession();
@@ -321,6 +325,7 @@ export default function App() {
   }
 
   const filtering = search.trim() !== '' || attendeeFilter !== null;
+  const reviewCount = session.me.isAdmin ? session.needsReviewCount : 0;
 
   return (
     <div className="min-h-dvh bg-paper">
@@ -332,7 +337,15 @@ export default function App() {
             <h1 className="truncate text-base font-bold tracking-tight text-ink min-[400px]:text-lg">{appTitle}</h1>
           </div>
           <span className="hidden max-w-[8rem] shrink-0 items-center gap-1 truncate rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-stone-600 ring-1 ring-stone-200 min-[520px]:inline-flex">
-            <UserRound className="size-3.5 shrink-0 text-accent-500" aria-hidden="true" />
+            {session.me.avatarId ? (
+              <img
+                src={getAvatarUrl(session.me.avatarId)}
+                alt=""
+                className="size-4 shrink-0 rounded-full object-cover"
+              />
+            ) : (
+              <UserRound className="size-3.5 shrink-0 text-accent-500" aria-hidden="true" />
+            )}
             <span className="truncate">{session.me.name}</span>
           </span>
           <div className="flex shrink-0 items-center">
@@ -369,11 +382,19 @@ export default function App() {
             <button
               type="button"
               onClick={() => setFeedbackOpen(true)}
-              className="flex size-8 shrink-0 items-center justify-center rounded-full text-stone-600 transition hover:bg-stone-200/60 min-[400px]:size-9"
-              aria-label="개선 요청"
-              title="개선 요청"
+              className="relative flex size-8 shrink-0 items-center justify-center rounded-full text-stone-600 transition hover:bg-stone-200/60 min-[400px]:size-9"
+              aria-label={reviewCount > 0 ? `개선 요청 (검토 필요 ${reviewCount}건)` : '개선 요청'}
+              title={reviewCount > 0 ? `개선 요청 · 검토 필요 ${reviewCount}건` : '개선 요청'}
             >
               <Hammer className="size-5" />
+              {reviewCount > 0 && (
+                <span
+                  className="pointer-events-none absolute top-0 right-0 flex h-4 min-w-4 items-center justify-center rounded-full bg-purple-600 px-1 text-[10px] leading-none font-bold text-white ring-2 ring-paper"
+                  aria-hidden="true"
+                >
+                  {reviewCount > 9 ? '9+' : reviewCount}
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -595,7 +616,13 @@ export default function App() {
       )}
 
       {feedbackOpen && (
-        <FeedbackModal me={session.me} onClose={closeFeedback} onToast={showToast} onError={handleError} />
+        <FeedbackModal
+          me={session.me}
+          onClose={closeFeedback}
+          onToast={showToast}
+          onError={handleError}
+          onNeedsReviewCountChange={handleNeedsReviewCountChange}
+        />
       )}
 
       {membersOpen && (

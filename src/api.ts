@@ -1,6 +1,6 @@
 // api/index.php?action=... 호출 래퍼
 // 상대 경로를 사용해 웹 루트(/)와 하위 폴더(/get-together/) 배포 모두 호환한다.
-import { createOptimizedThumb } from './imageUtils';
+import { createAvatarBlob, createOptimizedThumb } from './imageUtils';
 import type {
   ChatMessage,
   Feedback,
@@ -232,6 +232,43 @@ export async function sendAiChat(messages: ChatMessage[]): Promise<string> {
 
 export async function changeMyPassword(currentPassword: string, newPassword: string): Promise<void> {
   await request<{ ok: true }>('change_my_password', { currentPassword, newPassword });
+}
+
+/** 본인 닉네임·생일 변경. 생일은 `YYYY-MM-DD` 또는 빈 문자열. */
+export async function updateMyProfile(nickname: string, birthday: string): Promise<Member> {
+  const data = await request<{ ok: true; member: Member }>('update_my_profile', { nickname, birthday });
+  return data.member;
+}
+
+/** 본인 프로필 사진 업로드. 브라우저에서 정사각형으로 잘라 축소한 뒤 전송하고 새 `avatarId`를 반환한다. */
+export async function uploadMyAvatar(file: File): Promise<string> {
+  const blob = await createAvatarBlob(file);
+  if (blob.size > MAX_THUMB_BYTES) {
+    throw new ApiError(413, '프로필 사진은 2MB 이하만 업로드할 수 있습니다.');
+  }
+  const form = new FormData();
+  form.append('avatar', blob, blob === file ? file.name : 'avatar.jpg');
+  let res: Response;
+  try {
+    res = await fetch(actionUrl('upload_my_avatar'), {
+      method: 'POST',
+      credentials: 'same-origin',
+      body: form,
+      cache: 'no-store',
+    });
+  } catch {
+    throw new ApiError(0, '프로필 사진 업로드 중 네트워크 오류가 발생했습니다.');
+  }
+  const data = await parseResponse<{ ok: true; avatarId: string }>(res);
+  return data.avatarId;
+}
+
+export async function deleteMyAvatar(): Promise<void> {
+  await request<{ ok: true }>('delete_my_avatar', {});
+}
+
+export function getAvatarUrl(avatarId: string): string {
+  return actionUrl('avatar', { id: avatarId });
 }
 
 export async function updateAppTitle(appTitle: string): Promise<string> {

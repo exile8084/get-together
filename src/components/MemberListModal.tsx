@@ -1,6 +1,13 @@
 import { useEffect, useMemo } from 'react';
 import { ChevronRight, UserRound, X } from 'lucide-react';
+import { getAvatarUrl } from '../api';
 import type { Gathering, Me, Member } from '../types';
+
+/** `YYYY-MM-DD` → `M월 D일` (형식이 다르면 빈 문자열) */
+function formatBirthday(birthday: string): string {
+  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(birthday);
+  return m ? `${Number(m[1])}월 ${Number(m[2])}일` : '';
+}
 
 interface MemberListModalProps {
   me: Me;
@@ -68,12 +75,24 @@ export default function MemberListModal({ me, members, gatherings, onClose, onSe
                   onClick={() => onSelectMember(member.name)}
                   className="flex w-full min-w-0 items-center gap-3 rounded-2xl border border-stone-200/80 bg-white p-3 text-left transition hover:border-accent-300 sm:px-4"
                 >
-                  <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-accent-100 text-accent-600">
-                    <UserRound className="size-5" aria-hidden="true" />
+                  <span className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-accent-100 text-accent-600">
+                    {member.avatarId ? (
+                      <img
+                        src={getAvatarUrl(member.avatarId)}
+                        alt=""
+                        loading="lazy"
+                        className="size-10 rounded-full object-cover"
+                      />
+                    ) : (
+                      <UserRound className="size-5" aria-hidden="true" />
+                    )}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex min-w-0 items-center gap-1.5">
-                      <span className="truncate font-bold text-ink">{member.name}</span>
+                      <span className="min-w-0 truncate font-bold text-ink">{member.name}</span>
+                      {member.nickname && (
+                        <span className="min-w-0 shrink-[2] truncate text-sm text-stone-500">({member.nickname})</span>
+                      )}
                       {member.id === me.id && (
                         <span className="shrink-0 rounded-full bg-ink px-2 py-0.5 text-[11px] font-semibold text-white">
                           나
@@ -85,8 +104,9 @@ export default function MemberListModal({ me, members, gatherings, onClose, onSe
                         </span>
                       )}
                     </span>
-                    <span className="mt-0.5 block text-xs text-stone-500">
+                    <span className="mt-0.5 block truncate text-xs text-stone-500">
                       모임 {attendCounts.get(member.name) ?? 0}회 참석
+                      {formatBirthday(member.birthday) && ` · ${formatBirthday(member.birthday)} 생일`}
                     </span>
                   </span>
                   <ChevronRight className="size-4 shrink-0 text-stone-400" aria-hidden="true" />
