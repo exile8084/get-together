@@ -1,4 +1,4 @@
-// 개선 요청 자동 처리 스크립트 (Windows 작업 스케줄러에서 2시간마다 실행)
+// 개선 요청 자동 처리 스크립트 (Windows 작업 스케줄러 / macOS launchd에서 2시간마다 실행)
 //   NAS DB의 open 요청 조회 → Gemini(agy) 위험도 판별·계획 → Claude 수정 → 검증 → 커밋·푸시 → NAS 배포
 //
 // 사용법: node scripts/auto-improve.mjs [--dry-run]
@@ -8,12 +8,14 @@ import { appendFileSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const NAS_HOST = 'exile@192.168.0.214';
-const NAS_PORT = '21422';
-const NAS_APP_DIR = '/volume1/web/get-together';
-const NAS_DB_PATH = '/volume1/web/get-together/api/data/get-together.db';
-const AGY_BIN = 'C:\\Users\\exile\\AppData\\Local\\agy\\bin\\agy.exe';
-const CLAUDE_BIN = 'C:\\Users\\exile\\.local\\bin\\claude.exe';
+const NAS_HOST = process.env.NAS_HOST || 'exile@192.168.0.214';
+const NAS_PORT = process.env.NAS_PORT || '21422';
+const NAS_APP_DIR = process.env.NAS_APP_DIR || '/volume1/web/get-together';
+const NAS_DB_PATH = process.env.NAS_DB_PATH || '/volume1/web/get-together/api/data/get-together.db';
+const AGY_BIN =
+  process.env.AGY_BIN || (process.platform === 'win32' ? 'C:\\Users\\exile\\AppData\\Local\\agy\\bin\\agy.exe' : 'agy');
+const CLAUDE_BIN =
+  process.env.CLAUDE_BIN || (process.platform === 'win32' ? 'C:\\Users\\exile\\.local\\bin\\claude.exe' : 'claude');
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEV_DATA_DIR = path.join(ROOT, '.dev-data');
@@ -83,6 +85,8 @@ function run(command, args, { input = '', timeoutMs, shell = false, allowFail = 
       cwd: ROOT,
       shell,
       windowsHide: true,
+      // macOS/Linux에서는 시간 초과 시 하위 프로세스까지 종료할 수 있도록 별도 프로세스 그룹으로 실행한다.
+      detached: process.platform !== 'win32',
       // 무인 실행 중 Git 인증 프롬프트에서 멈추지 않도록 한다.
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
     });
@@ -92,9 +96,15 @@ function run(command, args, { input = '', timeoutMs, shell = false, allowFail = 
 
     const timer = setTimeout(() => {
       timedOut = true;
-      // Windows에서는 하위 프로세스까지 함께 종료해야 한다.
+      // 하위 프로세스까지 함께 종료해야 한다.
       if (process.platform === 'win32' && child.pid) {
         spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }).on('error', () => child.kill());
+      } else if (child.pid) {
+        try {
+          process.kill(-child.pid, 'SIGKILL'); // 음수 PID는 프로세스 그룹 전체를 뜻한다.
+        } catch {
+          child.kill('SIGKILL');
+        }
       } else {
         child.kill('SIGKILL');
       }
