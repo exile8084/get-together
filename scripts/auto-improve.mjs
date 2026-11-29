@@ -4,6 +4,7 @@
 // 사용법: node scripts/auto-improve.mjs [--dry-run]
 //   --dry-run: open 요청 조회 결과만 로그로 출력하고, 수정·DB 변경은 하지 않는다.
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import tls from 'node:tls';
@@ -236,6 +237,26 @@ async function updateFeedbackStatus(id, status, aiNote, commitSha = '') {
   return changes;
 }
 
+/** 제목이 비어 있는 요청에만 제목을 채운다. */
+async function updateFeedbackTitle(id, title) {
+  const changes = await runNasPhp(
+    `
+    $pdo->exec('BEGIN IMMEDIATE');
+    try {
+        $stmt = $pdo->prepare("UPDATE feedbacks SET title = ?, updated_at = ? WHERE id = ? AND title = ''");
+        $stmt->execute([$input['title'], $input['updatedAt'], (int)$input['id']]);
+        $data = (int)$stmt->rowCount();
+        $pdo->exec('COMMIT');
+    } catch (Throwable $e) {
+        $pdo->exec('ROLLBACK');
+        throw $e;
+    }`,
+    { id, title, updatedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z') },
+  );
+  log(`#${id} 제목 자동 생성: ${title}${changes === 0 ? ' (DB 변경 없음)' : ''}`);
+  return changes;
+}
+
 // ---------------------------------------------------------------------------
 // Git 작업 트리
 // ---------------------------------------------------------------------------
@@ -300,6 +321,9 @@ function buildPlanPrompt(feedback) {
     null,
     2,
   ).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+  const titleField = feedback.title.trim()
+    ? ''
+    : ',\n  "generatedTitle": "내용을 요약한 간결한 한국어 제목(40자 이내)"';
 
   return `당신은 친목모임 기록 웹 앱(React + TypeScript + Vite + Tailwind CSS, PHP + SQLite API)의 개선 요청 심사자입니다.
 현재 디렉토리의 코드를 읽어 아래 개선 요청의 위험도를 판별하고, 안전한 경우에만 구체적인 수정 계획을 수립하세요. 파일은 수정하지 마세요.
@@ -330,7 +354,7 @@ function buildPlanPrompt(feedback) {
   "model": "sonnet" | "opus",
   "plan": "claude -p에 전달할 구체적 수정 계획(파일 경로와 변경 내용 명시)",
   "commitTitle": "Update src/: 핵심 변경 요약",
-  "commitBullets": ["명사형 어미(~ 추가, ~ 개선, ~ 변경, ~ 수정, ~ 유지)로 끝나는 구체적 변경 내용"]
+  "commitBullets": ["명사형 어미(~ 추가, ~ 개선, ~ 변경, ~ 수정, ~ 유지)로 끝나는 구체적 변경 내용"]${titleField}
 }
 - model은 단순 UI 수정이면 "sonnet", 백엔드(PHP/Node API·DB 컬럼 추가)까지 함께 수정하거나 구조·로직이 복잡한 기능 추가면 "opus"를 선택하세요.
 - commitTitle은 프론트엔드만 수정하면 "Update src/: ...", 백엔드만 수정하면 "Update api: ...", 함께 수정하면 "Update api, src/: ..." 형식으로 작성하세요.
@@ -419,6 +443,7 @@ function parseDecision(stdout) {
     plan: text(result.plan),
     commitTitle: text(result.commitTitle),
     commitBullets: Array.isArray(result.commitBullets) ? result.commitBullets.map(text).filter(Boolean) : [],
+    generatedTitle: text(result.generatedTitle).slice(0, 80),
   };
 }
 
@@ -502,15 +527,17 @@ async function waitForDeploy(previousSha) {
 // 이메일 알림 (SMTPS)
 // ---------------------------------------------------------------------------
 
-/** 암묵적 TLS SMTP로 NOTIFY_EMAIL에 텍스트 메일을 보낸다. 설정이 비어 있으면 아무것도 하지 않는다. */
+/** 암묵적 TLS SMTP로 NOTIFY_EMAIL에 텍스트 메일을 보낸다. 설정이 비어 있으면 보내지 않고 false를 반환한다. */
 async function sendEmail({ subject, text }) {
-  if (!NOTIFY_EMAIL || !SMTP_USER || !SMTP_PASS) return;
+  if (!NOTIFY_EMAIL || !SMTP_USER || !SMTP_PASS) return false;
 
   const base64 = (value) => Buffer.from(value, 'utf8').toString('base64');
   const message = [
     `From: get-together <${SMTP_USER}>`,
     `To: ${NOTIFY_EMAIL}`,
     `Subject: =?UTF-8?B?${base64(subject)}?=`,
+    `Date: ${new Date().toUTCString()}`,
+    `Message-ID: <${Date.now()}.${randomBytes(8).toString('hex')}@get-together.local>`,
     'MIME-Version: 1.0',
     'Content-Type: text/plain; charset=UTF-8',
     'Content-Transfer-Encoding: base64',
@@ -574,12 +601,13 @@ async function sendEmail({ subject, text }) {
     socket.on('error', finish);
     socket.on('close', () => finish(new Error('SMTP 연결이 예기치 않게 종료되었습니다.')));
   });
+  return true;
 }
 
 /** 관리자 확인이 필요한 요청을 이메일로 알린다. 발송에 실패해도 예외를 던지지 않는다. */
 async function notifyNeedsReview(feedback, reason) {
   try {
-    await sendEmail({
+    const sent = await sendEmail({
       subject: `[개선 요청 검토 필요] #${feedback.id} ${feedback.title}`,
       text: [
         `요청 번호: #${feedback.id}`,
@@ -596,6 +624,7 @@ async function notifyNeedsReview(feedback, reason) {
         `알림 시각: ${new Date().toISOString()}`,
       ].join('\n'),
     });
+    if (sent) log(`#${feedback.id} 알림 이메일 발송 완료 (${NOTIFY_EMAIL})`);
   } catch (error) {
     log(`#${feedback.id} 알림 이메일 발송 실패: ${error.message}`);
   }
@@ -625,6 +654,10 @@ async function processFeedback(feedback) {
       await updateFeedbackStatus(id, 'needs_review', note);
       await notifyNeedsReview(feedback, note);
       return true;
+    }
+    if (!feedback.title.trim() && plan.generatedTitle) {
+      await updateFeedbackTitle(id, plan.generatedTitle);
+      feedback.title = plan.generatedTitle;
     }
     log(`#${id} 판별: ${plan.decision} - ${plan.reason}`);
     if (plan.decision === 'reject') {
