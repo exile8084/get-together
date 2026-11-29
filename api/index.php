@@ -56,6 +56,7 @@ const MIGRATION_COLUMNS = [
     ],
     'gatherings' => [
         'met_at' => "TEXT NOT NULL DEFAULT ''",
+        'ended_at' => "TEXT NOT NULL DEFAULT ''",
         'place' => "TEXT NOT NULL DEFAULT ''",
         'title' => "TEXT NOT NULL DEFAULT ''",
         'memo' => "TEXT NOT NULL DEFAULT ''",
@@ -298,6 +299,7 @@ function init_schema(PDO $pdo)
     $pdo->exec("CREATE TABLE IF NOT EXISTS gatherings (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         met_at TEXT NOT NULL,
+        ended_at TEXT NOT NULL DEFAULT '',
         place TEXT NOT NULL,
         title TEXT NOT NULL DEFAULT '',
         memo TEXT NOT NULL DEFAULT '',
@@ -494,6 +496,28 @@ function read_met_at($data)
     }
     if (isset($m[4]) && ((int)$m[4] > 23 || (int)$m[5] > 59)) {
         fail(400, '모임 날짜 형식이 올바르지 않습니다.');
+    }
+    return $v;
+}
+
+function read_ended_at($data)
+{
+    $v = input_value($data, 'endedAt');
+    if ($v === null) {
+        return '';
+    }
+    if (!is_utf8_string($v)) {
+        fail(400, '헤어진 시간 형식이 올바르지 않습니다.');
+    }
+    $v = trim_text($v);
+    if ($v === '') {
+        return '';
+    }
+    if (!preg_match('/^(\d{2}):(\d{2})\z/', $v, $m)) {
+        fail(400, '헤어진 시간 형식이 올바르지 않습니다.');
+    }
+    if ((int)$m[1] > 23 || (int)$m[2] > 59) {
+        fail(400, '헤어진 시간 형식이 올바르지 않습니다.');
     }
     return $v;
 }
@@ -825,6 +849,7 @@ function gathering_out($row, $photos)
     return [
         'id' => (int)$row['id'],
         'metAt' => (string)$row['met_at'],
+        'endedAt' => isset($row['ended_at']) ? (string)$row['ended_at'] : '',
         'place' => (string)$row['place'],
         'title' => (string)$row['title'],
         'memo' => (string)$row['memo'],
@@ -855,6 +880,7 @@ function read_gathering_input($data)
 {
     return [
         'met_at' => read_met_at($data),
+        'ended_at' => read_ended_at($data),
         'place' => read_text($data, 'place', '장소', 1, 100),
         'title' => read_text($data, 'title', '제목', 0, 80),
         'memo' => read_text($data, 'memo', '메모', 0, 2000),
@@ -1116,9 +1142,9 @@ function action_create_gathering()
     $input = read_gathering_input($data);
     $id = transaction(function (PDO $pdo) use ($me, $input) {
         $now = now_iso();
-        $stmt = $pdo->prepare('INSERT INTO gatherings (met_at, place, title, memo, attendees_json, menus_json, created_by, created_by_name, updated_by, updated_by_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        $stmt = $pdo->prepare('INSERT INTO gatherings (met_at, ended_at, place, title, memo, attendees_json, menus_json, created_by, created_by_name, updated_by, updated_by_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
         $stmt->execute([
-            $input['met_at'], $input['place'], $input['title'], $input['memo'],
+            $input['met_at'], $input['ended_at'], $input['place'], $input['title'], $input['memo'],
             encode_list($input['attendees']), encode_list($input['menus']),
             $me['id'], $me['name'], $me['id'], $me['name'], $now, $now,
         ]);
@@ -1134,9 +1160,9 @@ function action_update_gathering()
     $id = read_id(input_value($data, 'id'));
     $input = read_gathering_input($data);
     transaction(function (PDO $pdo) use ($me, $input, $id) {
-        $stmt = $pdo->prepare('UPDATE gatherings SET met_at = ?, place = ?, title = ?, memo = ?, attendees_json = ?, menus_json = ?, updated_by = ?, updated_by_name = ?, updated_at = ? WHERE id = ?');
+        $stmt = $pdo->prepare('UPDATE gatherings SET met_at = ?, ended_at = ?, place = ?, title = ?, memo = ?, attendees_json = ?, menus_json = ?, updated_by = ?, updated_by_name = ?, updated_at = ? WHERE id = ?');
         $stmt->execute([
-            $input['met_at'], $input['place'], $input['title'], $input['memo'],
+            $input['met_at'], $input['ended_at'], $input['place'], $input['title'], $input['memo'],
             encode_list($input['attendees']), encode_list($input['menus']),
             $me['id'], $me['name'], now_iso(), $id,
         ]);
@@ -1785,7 +1811,7 @@ function chat_system_prompt($me)
     foreach (db_all('SELECT name FROM members WHERE is_active = 1 ORDER BY name, id') as $row) {
         $members[] = (string)$row['name'];
     }
-    $sql = 'SELECT g.met_at, g.place, g.title, g.memo, g.attendees_json, g.menus_json,'
+    $sql = 'SELECT g.met_at, g.ended_at, g.place, g.title, g.memo, g.attendees_json, g.menus_json,'
         . ' (SELECT COUNT(*) FROM photos p WHERE p.gathering_id = g.id) AS photo_count'
         . ' FROM gatherings g ORDER BY g.met_at DESC, g.id DESC LIMIT ' . MAX_CHAT_GATHERINGS;
     $gatherings = [];
@@ -1796,6 +1822,7 @@ function chat_system_prompt($me)
         }
         $gatherings[] = [
             'metAt' => (string)$row['met_at'],
+            'endedAt' => (string)$row['ended_at'],
             'place' => (string)$row['place'],
             'title' => (string)$row['title'],
             'attendees' => decode_list($row['attendees_json']),
