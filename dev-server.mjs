@@ -16,6 +16,7 @@ const MAX_JSON_BYTES = 1048576; // 1MB
 const MAX_ORIGINAL_BYTES = 26214400; // 25MB
 const MAX_THUMB_BYTES = 2097152; // 2MB
 const MAX_UPLOAD_BODY_BYTES = 29360128; // 28MB (원본 + 썸네일 + 여유분)
+const MAX_AVATAR_BODY_BYTES = 2359296; // 2.25MB (프로필 사진 2MB + 여유분)
 const MAX_INT_ID = 2147483647;
 const DEFAULT_APP_TITLE = '우리들의 모임';
 const DEFAULT_ADMIN_NAME = '관리자';
@@ -39,6 +40,13 @@ const IMAGE_TYPES = {
 };
 const ALLOWED_NAME_EXTS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif'];
 const FEEDBACK_STATUSES = ['open', 'in_progress', 'done', 'needs_review', 'rejected'];
+const AVATAR_TYPES = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+};
+const AVATAR_ID_PATTERN = /^[a-f0-9]{32}\.(jpg|png|webp)$/;
+const MEMBER_FIELDS = 'id, name, password_hash, is_admin, is_active, nickname, birthday, avatar_id';
 
 // 기존 DB에 누락된 컬럼을 추가할 때 사용하는 정의 (PRIMARY KEY / UNIQUE 컬럼 제외)
 const MIGRATION_COLUMNS = {
@@ -50,6 +58,9 @@ const MIGRATION_COLUMNS = {
     is_admin: 'INTEGER NOT NULL DEFAULT 0',
     is_active: 'INTEGER NOT NULL DEFAULT 1',
     created_at: "TEXT NOT NULL DEFAULT ''",
+    nickname: "TEXT NOT NULL DEFAULT ''",
+    birthday: "TEXT NOT NULL DEFAULT ''",
+    avatar_id: "TEXT NOT NULL DEFAULT ''",
   },
   gatherings: {
     met_at: "TEXT NOT NULL DEFAULT ''",
@@ -98,6 +109,7 @@ const DATA_DIR = path.join(ROOT, '.dev-data');
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const ORIGINAL_DIR = path.join(UPLOAD_DIR, 'originals');
 const THUMB_DIR = path.join(UPLOAD_DIR, 'thumbs');
+const AVATAR_DIR = path.join(UPLOAD_DIR, 'avatars');
 const DB_PATH = path.join(DATA_DIR, 'get-together.db');
 const SECRET_PATH = path.join(DATA_DIR, 'secret.txt');
 
@@ -124,7 +136,7 @@ function nowSec() {
 // 저장소 / 비밀키
 // ---------------------------------------------------------------------------
 
-for (const dir of [DATA_DIR, UPLOAD_DIR, ORIGINAL_DIR, THUMB_DIR]) {
+for (const dir of [DATA_DIR, UPLOAD_DIR, ORIGINAL_DIR, THUMB_DIR, AVATAR_DIR]) {
   fs.mkdirSync(dir, { recursive: true });
 }
 
@@ -196,7 +208,10 @@ function initSchema() {
     password_hash TEXT NOT NULL,
     is_admin INTEGER NOT NULL DEFAULT 0,
     is_active INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    nickname TEXT NOT NULL DEFAULT '',
+    birthday TEXT NOT NULL DEFAULT '',
+    avatar_id TEXT NOT NULL DEFAULT ''
   )`);
   db.exec(`CREATE TABLE IF NOT EXISTS gatherings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -503,13 +518,14 @@ function normalizeMember(row) {
     password_hash: String(row.password_hash),
     is_admin: Number(row.is_admin),
     is_active: Number(row.is_active),
+    nickname: String(row.nickname ?? ''),
+    birthday: String(row.birthday ?? ''),
+    avatar_id: String(row.avatar_id ?? ''),
   };
 }
 
 function memberById(id) {
-  return normalizeMember(
-    dbOne('SELECT id, name, password_hash, is_admin, is_active FROM members WHERE id = ?', [Number(id)]),
-  );
+  return normalizeMember(dbOne(`SELECT ${MEMBER_FIELDS} FROM members WHERE id = ?`, [Number(id)]));
 }
 
 function publicMember(m) {
@@ -518,6 +534,9 @@ function publicMember(m) {
     name: String(m.name),
     isAdmin: Number(m.is_admin) === 1,
     isActive: Number(m.is_active) === 1,
+    nickname: String(m.nickname),
+    birthday: String(m.birthday),
+    avatarId: String(m.avatar_id),
   };
 }
 
@@ -567,15 +586,25 @@ function passwordInUse(pw, excludeId) {
 function sessionPayload(me) {
   const rows =
     me.is_admin === 1
-      ? dbAll('SELECT id, name, password_hash, is_admin, is_active FROM members ORDER BY name, id')
-      : dbAll('SELECT id, name, password_hash, is_admin, is_active FROM members WHERE is_active = 1 ORDER BY name, id');
+      ? dbAll(`SELECT ${MEMBER_FIELDS} FROM members ORDER BY name, id`)
+      : dbAll(`SELECT ${MEMBER_FIELDS} FROM members WHERE is_active = 1 ORDER BY name, id`);
+  const needsReviewCount =
+    me.is_admin === 1 ? Number(dbOne("SELECT COUNT(*) AS n FROM feedbacks WHERE status = 'needs_review'").n) : 0;
   return {
     ok: true,
     authenticated: true,
     appTitle: appTitle(),
-    me: { id: me.id, name: me.name, isAdmin: me.is_admin === 1 },
+    me: {
+      id: me.id,
+      name: me.name,
+      isAdmin: me.is_admin === 1,
+      nickname: me.nickname,
+      birthday: me.birthday,
+      avatarId: me.avatar_id,
+    },
     members: rows.map((row) => publicMember(normalizeMember(row))),
     hasGeminiKey: geminiApiKey() !== '',
+    needsReviewCount,
   };
 }
 
@@ -695,6 +724,24 @@ function removePhotoFiles(id, ext) {
   }
 }
 
+function isAvatarId(id) {
+  return typeof id === 'string' && AVATAR_ID_PATTERN.test(id);
+}
+
+function avatarPath(id) {
+  return path.join(AVATAR_DIR, id);
+}
+
+// 형식이 올바른 아바타 ID만 삭제해 경로 탐색을 막는다.
+function removeAvatarFile(id) {
+  if (!isAvatarId(id)) return;
+  try {
+    fs.unlinkSync(avatarPath(id));
+  } catch {
+    // 파일이 없으면 무시
+  }
+}
+
 // 파일 앞부분(매직 바이트)으로 이미지 MIME 타입을 판별한다.
 function sniffImageType(head) {
   const b = Buffer.from(head);
@@ -770,18 +817,18 @@ async function uploadedFile(form, key, label, required) {
   return { buffer, name: String(entry.name ?? ''), size: buffer.length };
 }
 
-async function readMultipart(req) {
+async function readMultipart(req, maxBytes = MAX_UPLOAD_BODY_BYTES, tooLargeMessage = '업로드 용량이 너무 큽니다.') {
   const contentType = String(req.headers['content-type'] ?? '');
   if (!contentType.toLowerCase().startsWith('multipart/form-data')) fail(400, '잘못된 업로드 요청입니다.');
   const contentLength = Number(req.headers['content-length'] ?? 0);
-  if (contentLength > MAX_UPLOAD_BODY_BYTES) fail(413, '업로드 용량이 너무 큽니다.');
+  if (contentLength > maxBytes) fail(413, tooLargeMessage);
 
   let tooLarge = false;
   async function* limited() {
     let size = 0;
     for await (const chunk of req) {
       size += chunk.length;
-      if (size > MAX_UPLOAD_BODY_BYTES) {
+      if (size > maxBytes) {
         tooLarge = true;
         throw new Error('upload too large');
       }
@@ -796,7 +843,7 @@ async function readMultipart(req) {
       duplex: 'half',
     }).formData();
   } catch {
-    if (tooLarge) fail(413, '업로드 용량이 너무 큽니다.');
+    if (tooLarge) fail(413, tooLargeMessage);
     fail(400, '잘못된 업로드 요청입니다.');
   }
 }
@@ -832,7 +879,7 @@ async function actionLogin(ctx) {
   if (!isUtf8String(pw) || pw === '') fail(400, '비밀번호를 입력해 주세요.');
   let found = null;
   if (Buffer.byteLength(pw, 'utf8') <= 72) {
-    const rows = dbAll('SELECT id, name, password_hash, is_admin, is_active FROM members WHERE is_active = 1 ORDER BY id');
+    const rows = dbAll(`SELECT ${MEMBER_FIELDS} FROM members WHERE is_active = 1 ORDER BY id`);
     for (const row of rows) {
       if (verifyPassword(pw, row.password_hash)) {
         found = normalizeMember(row);
@@ -1137,8 +1184,8 @@ async function actionDeleteMember(ctx) {
   const data = await readJsonBody(ctx.req);
   const id = readId(inputValue(data, 'id'));
   if (id === me.id) fail(400, '본인 계정은 삭제할 수 없습니다.');
-  transaction(() => {
-    const cur = dbOne('SELECT id, is_admin, is_active FROM members WHERE id = ?', [id]);
+  const avatarId = transaction(() => {
+    const cur = dbOne('SELECT id, is_admin, is_active, avatar_id FROM members WHERE id = ?', [id]);
     if (!cur) fail(404, '멤버를 찾을 수 없습니다.');
     if (Number(cur.is_admin) === 1 && Number(cur.is_active) === 1) {
       const others = Number(
@@ -1147,8 +1194,110 @@ async function actionDeleteMember(ctx) {
       if (others === 0) fail(400, '마지막 활성 관리자는 삭제할 수 없습니다.');
     }
     dbRun('DELETE FROM members WHERE id = ?', [id]);
+    return String(cur.avatar_id ?? '');
   });
+  removeAvatarFile(avatarId);
   return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// 내 프로필 (닉네임 · 생일 · 프로필 사진)
+// ---------------------------------------------------------------------------
+
+function readBirthday(data) {
+  let v = inputValue(data, 'birthday');
+  if (!isUtf8String(v)) fail(400, '생일 형식이 올바르지 않습니다.');
+  v = trimText(v);
+  if (v === '') return '';
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  if (!m) fail(400, '생일 형식이 올바르지 않습니다.');
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (year < 1900 || year > 2999 || !checkDate(month, day, year)) fail(400, '생일 형식이 올바르지 않습니다.');
+  return v;
+}
+
+async function actionUpdateMyProfile(ctx) {
+  const me = requireMember(ctx);
+  const data = await readJsonBody(ctx.req);
+  // 생략한 항목은 기존 값을 유지한다.
+  const nickname = hasInput(data, 'nickname') ? readText(data, 'nickname', '닉네임', 0, 30) : me.nickname;
+  const birthday = hasInput(data, 'birthday') ? readBirthday(data) : me.birthday;
+  transaction(() => {
+    dbRun('UPDATE members SET nickname = ?, birthday = ? WHERE id = ?', [nickname, birthday, me.id]);
+  });
+  return { ok: true, member: publicMember(memberById(me.id)) };
+}
+
+async function actionUploadMyAvatar(ctx) {
+  const me = requireMember(ctx);
+  const form = await readMultipart(ctx.req, MAX_AVATAR_BODY_BYTES, '프로필 사진은 2MB 이하만 업로드할 수 있습니다.');
+  const file = await uploadedFile(form, 'avatar', '프로필 사진', true);
+  if (file.size > MAX_THUMB_BYTES) fail(413, '프로필 사진은 2MB 이하만 업로드할 수 있습니다.');
+  const mime = sniffImageType(file.buffer.subarray(0, 16));
+  if (mime === null || !Object.hasOwn(AVATAR_TYPES, mime)) {
+    fail(400, '프로필 사진은 JPEG, PNG, WebP 형식만 업로드할 수 있습니다.');
+  }
+
+  const avatarId = `${crypto.randomBytes(16).toString('hex')}.${AVATAR_TYPES[mime]}`;
+  fs.writeFileSync(avatarPath(avatarId), file.buffer, { flag: 'wx' });
+
+  let oldId;
+  try {
+    oldId = transaction(() => {
+      const cur = dbOne('SELECT avatar_id FROM members WHERE id = ?', [me.id]);
+      if (!cur) fail(404, '멤버를 찾을 수 없습니다.');
+      dbRun('UPDATE members SET avatar_id = ? WHERE id = ?', [avatarId, me.id]);
+      return String(cur.avatar_id ?? '');
+    });
+  } catch (error) {
+    removeAvatarFile(avatarId);
+    throw error;
+  }
+  if (oldId !== avatarId) removeAvatarFile(oldId);
+  return { ok: true, avatarId };
+}
+
+async function actionDeleteMyAvatar(ctx) {
+  const me = requireMember(ctx);
+  const oldId = transaction(() => {
+    const cur = dbOne('SELECT avatar_id FROM members WHERE id = ?', [me.id]);
+    if (!cur) fail(404, '멤버를 찾을 수 없습니다.');
+    dbRun("UPDATE members SET avatar_id = '' WHERE id = ?", [me.id]);
+    return String(cur.avatar_id ?? '');
+  });
+  removeAvatarFile(oldId);
+  return { ok: true };
+}
+
+async function actionAvatar(ctx) {
+  requireMember(ctx);
+  const { req, res, url } = ctx;
+  const id = url.searchParams.get('id') ?? '';
+  if (!isAvatarId(id)) fail(400, '잘못된 프로필 사진 ID입니다.');
+  const filePath = avatarPath(id);
+  if (!isFile(filePath)) fail(404, '프로필 사진을 찾을 수 없습니다.');
+  const ext = id.slice(id.lastIndexOf('.') + 1);
+  const type = Object.keys(AVATAR_TYPES).find((key) => AVATAR_TYPES[key] === ext);
+
+  const etag = `"${id}"`;
+  const headers = {
+    'Cache-Control': 'private, max-age=31536000, immutable',
+    ETag: etag,
+    'X-Content-Type-Options': 'nosniff',
+  };
+  if (etagMatches(req, etag)) {
+    res.writeHead(304, headers);
+    res.end();
+    return undefined;
+  }
+  const body = fs.readFileSync(filePath);
+  headers['Content-Type'] = type;
+  headers['Content-Length'] = String(body.length);
+  res.writeHead(200, headers);
+  res.end(body);
+  return undefined;
 }
 
 async function actionFeedbacks(ctx) {
@@ -1372,6 +1521,10 @@ const ROUTES = {
   create_member: ['POST', actionCreateMember],
   update_member: ['POST', actionUpdateMember],
   delete_member: ['POST', actionDeleteMember],
+  update_my_profile: ['POST', actionUpdateMyProfile],
+  upload_my_avatar: ['POST', actionUploadMyAvatar],
+  delete_my_avatar: ['POST', actionDeleteMyAvatar],
+  avatar: ['GET', actionAvatar],
   feedbacks: ['GET', actionFeedbacks],
   create_feedback: ['POST', actionCreateFeedback],
   delete_feedback: ['POST', actionDeleteFeedback],
