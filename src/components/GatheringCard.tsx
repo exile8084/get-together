@@ -23,11 +23,16 @@ export function parseMetAt(metAt: string): ParsedMetAt | null {
   return { year, month, day, weekday, time };
 }
 
-/** 예: `2026년 11월 28일 (토) 19:00` 또는 날짜만 있으면 `2026년 11월 28일 (토)` */
-export function formatMetAt(metAt: string): string {
+/**
+ * 예: `2026년 11월 28일 (토) 19:00 ~ 22:30`, 헤어진 시간만 있으면 `2026년 11월 28일 (토) ~ 22:30`,
+ * 만난 시간만 있으면 `2026년 11월 28일 (토) 19:00`, 날짜만 있으면 `2026년 11월 28일 (토)`
+ */
+export function formatMetAt(metAt: string, endedAt?: string): string {
   const p = parseMetAt(metAt);
   if (!p) return metAt;
   const date = `${p.year}년 ${p.month}월 ${p.day}일 (${p.weekday})`;
+  const end = endedAt && /^\d{2}:\d{2}$/.test(endedAt) ? endedAt : null;
+  if (end) return p.time ? `${date} ${p.time} ~ ${end}` : `${date} ~ ${end}`;
   return p.time ? `${date} ${p.time}` : date;
 }
 
@@ -88,7 +93,7 @@ export default function GatheringCard({ gathering, onOpen }: GatheringCardProps)
           <div className="min-w-0">
             <p className="flex items-center gap-1.5 text-xs font-medium text-stone-500">
               <CalendarDays className="size-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">{formatMetAt(gathering.metAt)}</span>
+              <span className="truncate">{formatMetAt(gathering.metAt, gathering.endedAt)}</span>
             </p>
             {gathering.title && (
               <h3 className="mt-1.5 line-clamp-2 text-base font-bold text-ink">{gathering.title}</h3>

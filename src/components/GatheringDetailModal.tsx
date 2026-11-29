@@ -164,9 +164,9 @@ export default function GatheringDetailModal({
         {/* 헤더 */}
         <div className="flex items-start gap-3 border-b border-stone-200 bg-white px-4 py-3.5 sm:px-6">
           <div className="min-w-0 flex-1">
-            <p className="flex items-center gap-1.5 text-xs font-medium text-accent-600">
-              <CalendarDays className="size-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">{formatMetAt(gathering.metAt)}</span>
+            <p className="flex items-start gap-1.5 text-xs font-medium text-accent-600">
+              <CalendarDays className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 break-words">{formatMetAt(gathering.metAt, gathering.endedAt)}</span>
             </p>
             <h2 id="gathering-detail-title" className="mt-1 text-lg font-bold break-words text-ink">
               {gathering.title || gathering.place}

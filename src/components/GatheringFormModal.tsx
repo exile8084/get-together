@@ -54,6 +54,9 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
 
   const [date, setDate] = useState(initial.date);
   const [time, setTime] = useState(initial.time);
+  const [endTime, setEndTime] = useState(() =>
+    /^\d{2}:\d{2}$/.test(gathering?.endedAt ?? '') ? (gathering?.endedAt ?? '') : '',
+  );
   const [place, setPlace] = useState(gathering?.place ?? '');
   const [title, setTitle] = useState(gathering?.title ?? '');
   const [attendees, setAttendees] = useState<string[]>(gathering?.attendees ?? []);
@@ -220,6 +223,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
 
     const input: GatheringInput = {
       metAt: time ? `${date}T${time.slice(0, 5)}` : date,
+      endedAt: endTime ? endTime.slice(0, 5) : '',
       place: place.trim(),
       title: title.trim(),
       memo: memo.trim(),
@@ -328,7 +332,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
           className="scrollbar-thin min-w-0 flex-1 space-y-5 overflow-x-hidden overflow-y-auto px-4 py-4 sm:px-6 sm:py-5"
         >
           {/* 일시 */}
-          <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+          <div className="space-y-3">
             <div className="min-w-0">
               <label htmlFor="gf-date" className={labelClass}>
                 모임 날짜 <span className="text-accent-500">*</span>
@@ -347,34 +351,66 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
                 className={inputClass}
               />
             </div>
-            <div className="min-w-0">
-              <label htmlFor="gf-time" className={labelClass}>
-                시간 <span className="text-xs font-normal text-stone-400">(선택)</span>
-              </label>
-              <div className="flex min-w-0 gap-1.5">
-                <input
-                  id="gf-time"
-                  type="time"
-                  value={time}
-                  onChange={(e) => {
-                    markDirty();
-                    setTime(e.target.value);
-                  }}
-                  className={inputClass}
-                />
-                {time && (
-                  <button
-                    type="button"
-                    onClick={() => {
+            <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2">
+              <div className="min-w-0">
+                <label htmlFor="gf-time" className={labelClass}>
+                  만난 시간 <span className="text-xs font-normal text-stone-400">(선택)</span>
+                </label>
+                <div className="flex min-w-0 gap-1.5">
+                  <input
+                    id="gf-time"
+                    type="time"
+                    value={time}
+                    onChange={(e) => {
                       markDirty();
-                      setTime('');
+                      setTime(e.target.value);
                     }}
-                    className="flex shrink-0 items-center justify-center rounded-xl border border-stone-300 bg-white px-2.5 text-stone-500 transition hover:bg-stone-100"
-                    aria-label="시간 지우기"
-                  >
-                    <X className="size-4" />
-                  </button>
-                )}
+                    className={inputClass}
+                  />
+                  {time && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        markDirty();
+                        setTime('');
+                      }}
+                      className="flex shrink-0 items-center justify-center rounded-xl border border-stone-300 bg-white px-2.5 text-stone-500 transition hover:bg-stone-100"
+                      aria-label="만난 시간 지우기"
+                    >
+                      <X className="size-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="min-w-0">
+                <label htmlFor="gf-end-time" className={labelClass}>
+                  헤어진 시간 <span className="text-xs font-normal text-stone-400">(선택)</span>
+                </label>
+                <div className="flex min-w-0 gap-1.5">
+                  <input
+                    id="gf-end-time"
+                    type="time"
+                    value={endTime}
+                    onChange={(e) => {
+                      markDirty();
+                      setEndTime(e.target.value);
+                    }}
+                    className={inputClass}
+                  />
+                  {endTime && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        markDirty();
+                        setEndTime('');
+                      }}
+                      className="flex shrink-0 items-center justify-center rounded-xl border border-stone-300 bg-white px-2.5 text-stone-500 transition hover:bg-stone-100"
+                      aria-label="헤어진 시간 지우기"
+                    >
+                      <X className="size-4" />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </div>

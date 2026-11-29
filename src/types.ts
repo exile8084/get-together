@@ -41,6 +41,8 @@ export interface Gathering {
   id: number;
   /** `YYYY-MM-DD` 또는 `YYYY-MM-DDTHH:MM` */
   metAt: string;
+  /** 헤어진 시간 `HH:MM` 또는 빈 문자열 */
+  endedAt: string;
   place: string;
   title: string;
   memo: string;
@@ -91,6 +93,8 @@ export type ChatMessage = { role: 'user' | 'model'; text: string };
 
 export interface GatheringInput {
   metAt: string;
+  /** 헤어진 시간 `HH:MM` 또는 빈 문자열 */
+  endedAt: string;
   place: string;
   title: string;
   memo: string;

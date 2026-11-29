@@ -64,6 +64,7 @@ const MIGRATION_COLUMNS = {
   },
   gatherings: {
     met_at: "TEXT NOT NULL DEFAULT ''",
+    ended_at: "TEXT NOT NULL DEFAULT ''",
     place: "TEXT NOT NULL DEFAULT ''",
     title: "TEXT NOT NULL DEFAULT ''",
     memo: "TEXT NOT NULL DEFAULT ''",
@@ -216,6 +217,7 @@ function initSchema() {
   db.exec(`CREATE TABLE IF NOT EXISTS gatherings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     met_at TEXT NOT NULL,
+    ended_at TEXT NOT NULL DEFAULT '',
     place TEXT NOT NULL,
     title TEXT NOT NULL DEFAULT '',
     memo TEXT NOT NULL DEFAULT '',
@@ -380,6 +382,20 @@ function readMetAt(data) {
   }
   if (m[4] !== undefined && (Number(m[4]) > 23 || Number(m[5]) > 59)) {
     fail(400, '모임 날짜 형식이 올바르지 않습니다.');
+  }
+  return v;
+}
+
+function readEndedAt(data) {
+  let v = inputValue(data, 'endedAt');
+  if (v === null || v === undefined) return '';
+  if (!isUtf8String(v)) fail(400, '헤어진 시간 형식이 올바르지 않습니다.');
+  v = trimText(v);
+  if (v === '') return '';
+  const m = /^(\d{2}):(\d{2})$/.exec(v);
+  if (!m) fail(400, '헤어진 시간 형식이 올바르지 않습니다.');
+  if (Number(m[1]) > 23 || Number(m[2]) > 59) {
+    fail(400, '헤어진 시간 형식이 올바르지 않습니다.');
   }
   return v;
 }
@@ -645,6 +661,7 @@ function gatheringOut(row, photos) {
   return {
     id: Number(row.id),
     metAt: String(row.met_at),
+    endedAt: String(row.ended_at ?? ''),
     place: String(row.place),
     title: String(row.title),
     memo: String(row.memo),
@@ -670,6 +687,7 @@ function fetchGathering(id) {
 function readGatheringInput(data) {
   return {
     met_at: readMetAt(data),
+    ended_at: readEndedAt(data),
     place: readText(data, 'place', '장소', 1, 100),
     title: readText(data, 'title', '제목', 0, 80),
     memo: readText(data, 'memo', '메모', 0, 2000),
@@ -918,9 +936,9 @@ async function actionCreateGathering(ctx) {
   const id = transaction(() => {
     const now = nowIso();
     const result = dbRun(
-      'INSERT INTO gatherings (met_at, place, title, memo, attendees_json, menus_json, created_by, created_by_name, updated_by, updated_by_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO gatherings (met_at, ended_at, place, title, memo, attendees_json, menus_json, created_by, created_by_name, updated_by, updated_by_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
-        input.met_at, input.place, input.title, input.memo,
+        input.met_at, input.ended_at, input.place, input.title, input.memo,
         encodeList(input.attendees), encodeList(input.menus),
         me.id, me.name, me.id, me.name, now, now,
       ],
@@ -937,9 +955,9 @@ async function actionUpdateGathering(ctx) {
   const input = readGatheringInput(data);
   transaction(() => {
     const result = dbRun(
-      'UPDATE gatherings SET met_at = ?, place = ?, title = ?, memo = ?, attendees_json = ?, menus_json = ?, updated_by = ?, updated_by_name = ?, updated_at = ? WHERE id = ?',
+      'UPDATE gatherings SET met_at = ?, ended_at = ?, place = ?, title = ?, memo = ?, attendees_json = ?, menus_json = ?, updated_by = ?, updated_by_name = ?, updated_at = ? WHERE id = ?',
       [
-        input.met_at, input.place, input.title, input.memo,
+        input.met_at, input.ended_at, input.place, input.title, input.memo,
         encodeList(input.attendees), encodeList(input.menus),
         me.id, me.name, nowIso(), id,
       ],
@@ -1411,11 +1429,12 @@ function readChatMessages(data) {
 function chatSystemPrompt(me) {
   const members = dbAll('SELECT name FROM members WHERE is_active = 1 ORDER BY name, id').map((row) => String(row.name));
   const sql =
-    'SELECT g.met_at, g.place, g.title, g.memo, g.attendees_json, g.menus_json,' +
+    'SELECT g.met_at, g.ended_at, g.place, g.title, g.memo, g.attendees_json, g.menus_json,' +
     ' (SELECT COUNT(*) FROM photos p WHERE p.gathering_id = g.id) AS photo_count' +
     ` FROM gatherings g ORDER BY g.met_at DESC, g.id DESC LIMIT ${MAX_CHAT_GATHERINGS}`;
   const gatherings = dbAll(sql).map((row) => ({
     metAt: String(row.met_at),
+    endedAt: String(row.ended_at ?? ''),
     place: String(row.place),
     title: String(row.title),
     attendees: decodeList(row.attendees_json),
