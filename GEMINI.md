@@ -24,6 +24,7 @@
 - `public/api/index.php`와 `dev-server.mjs`의 API 명세는 항상 동기화한다 (한쪽을 수정하면 다른 쪽도 함께 수정).
 - 화면 문구는 `src/phrases.ts`(`PHRASES`)를 단일 출처로 관리한다. 문구 추가·수정 시 `src/phrases.ts`에 반영하고, 사용자가 `src/phrases.ts`를 수정한 경우 해당 문구를 그대로 유지한다.
 - 변경 후에는 `npm run build` 통과를 확인한다.
+- 당장 처리할 일이 아닌 후속·보류·확인 작업은 `TODO.md`에 기록했다가 다음 작업 때 한꺼번에 처리한다.
 
 ---
 
