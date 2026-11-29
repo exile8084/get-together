@@ -10,3 +10,7 @@
 
 - [ ] `create_feedback` 빈 제목 Gemini 자동 생성 호출에 전용 짧은 타임아웃(예: 10초) 적용 검토
 - [ ] `scripts/auto-improve.mjs`의 `buildCommitMessage()` 기본 bullet 문구를 백엔드 변경 시에도 자연스럽게 분기
+
+## 기능 개선 / UI
+
+- [ ] 관리자는 메인페이지, 멤버 명단 등 모든 화면에서 노출되지 않게 숨김 처리
