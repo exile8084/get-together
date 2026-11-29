@@ -1157,6 +1157,19 @@ async function actionFeedbacks(ctx) {
   return { ok: true, feedbacks };
 }
 
+// 개선 요청 자동 처리 웹훅을 호출한다. 응답을 기다리지 않고 오류는 무시한다.
+function notifyAutoImproveWebhook(feedbackId, event = 'created') {
+  const url = process.env.AUTO_IMPROVE_WEBHOOK_URL;
+  const token = process.env.AUTO_IMPROVE_WEBHOOK_TOKEN;
+  if (!url || !token) return;
+  fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Webhook-Token': token },
+    body: JSON.stringify({ event, feedbackId: Number(feedbackId) }),
+    signal: AbortSignal.timeout(1500),
+  }).catch(() => {});
+}
+
 async function actionCreateFeedback(ctx) {
   const me = requireMember(ctx);
   const data = await readJsonBody(ctx.req);
@@ -1170,6 +1183,7 @@ async function actionCreateFeedback(ctx) {
     );
     return Number(result.lastInsertRowid);
   });
+  notifyAutoImproveWebhook(id, 'created');
   return { ok: true, feedback: fetchFeedback(id) };
 }
 
@@ -1204,6 +1218,7 @@ async function actionUpdateFeedbackStatus(ctx) {
     );
     if (Number(result.changes) === 0) fail(404, '개선 요청을 찾을 수 없습니다.');
   });
+  if (status === 'open') notifyAutoImproveWebhook(id, 'reopened');
   return { ok: true, feedback: fetchFeedback(id) };
 }
 

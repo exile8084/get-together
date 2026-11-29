@@ -91,6 +91,7 @@ define('ORIGINAL_DIR', UPLOAD_DIR . '/originals');
 define('THUMB_DIR', UPLOAD_DIR . '/thumbs');
 define('DB_PATH', DATA_DIR . '/get-together.db');
 define('SECRET_PATH', DATA_DIR . '/secret.php');
+define('WEBHOOK_CONFIG_PATH', DATA_DIR . '/webhook.php');
 
 class ApiError extends Exception
 {
@@ -1426,6 +1427,56 @@ function action_feedbacks()
     return ['ok' => true, 'feedbacks' => $feedbacks];
 }
 
+// 개선 요청 자동 처리 웹훅을 호출한다. 실패해도 2시간 주기 실행이 처리하므로 오류는 무시한다.
+function notify_auto_improve_webhook($feedbackId, $event = 'created')
+{
+    if (!is_file(WEBHOOK_CONFIG_PATH)) {
+        return;
+    }
+    // 경고나 설정 파일의 출력이 JSON 응답에 섞이지 않도록 버퍼에 담아 버린다.
+    ob_start();
+    try {
+        $config = @include WEBHOOK_CONFIG_PATH;
+        if (
+            is_array($config)
+            && isset($config['url'], $config['token'])
+            && is_string($config['url']) && $config['url'] !== ''
+            && is_string($config['token']) && $config['token'] !== ''
+        ) {
+            $payload = json_encode(['event' => (string)$event, 'feedbackId' => (int)$feedbackId], JSON_UNESCAPED_UNICODE);
+            $headers = ['Content-Type: application/json', 'X-Webhook-Token: ' . $config['token']];
+            if (function_exists('curl_init')) {
+                $ch = curl_init($config['url']);
+                if ($ch !== false) {
+                    curl_setopt_array($ch, [
+                        CURLOPT_POST => true,
+                        CURLOPT_POSTFIELDS => $payload,
+                        CURLOPT_HTTPHEADER => $headers,
+                        CURLOPT_CONNECTTIMEOUT_MS => 1000,
+                        CURLOPT_TIMEOUT_MS => 1500,
+                        CURLOPT_RETURNTRANSFER => true,
+                    ]);
+                    curl_exec($ch);
+                    curl_close($ch);
+                }
+            } else {
+                $context = stream_context_create([
+                    'http' => [
+                        'method' => 'POST',
+                        'header' => implode("\r\n", $headers),
+                        'content' => $payload,
+                        'timeout' => 1.5,
+                        'ignore_errors' => true,
+                    ],
+                ]);
+                @file_get_contents($config['url'], false, $context);
+            }
+        }
+    } catch (Throwable $ignored) {
+    }
+    ob_end_clean();
+}
+
 function action_create_feedback()
 {
     $me = require_member();
@@ -1438,6 +1489,7 @@ function action_create_feedback()
         $stmt->execute([$title, $content, $me['id'], $me['name'], $now, $now]);
         return (int)$pdo->lastInsertId();
     });
+    notify_auto_improve_webhook($id, 'created');
     return ['ok' => true, 'feedback' => fetch_feedback($id)];
 }
 
@@ -1480,6 +1532,9 @@ function action_update_feedback_status()
             fail(404, '개선 요청을 찾을 수 없습니다.');
         }
     });
+    if ($status === 'open') {
+        notify_auto_improve_webhook($id, 'reopened');
+    }
     return ['ok' => true, 'feedback' => fetch_feedback($id)];
 }
 
