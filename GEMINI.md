@@ -25,7 +25,7 @@
 - `public/api/index.php`와 `dev-server.mjs`의 API 명세는 항상 동기화한다 (한쪽을 수정하면 다른 쪽도 함께 수정).
 - 화면 문구는 `src/phrases.ts`(`PHRASES`)를 단일 출처로 관리한다. 문구 추가·수정 시 `src/phrases.ts`에 반영하고, 사용자가 `src/phrases.ts`를 수정한 경우 해당 문구를 그대로 유지한다.
 - 변경 후에는 `npm run build` 통과를 확인한다.
-- 당장 처리할 일이 아닌 후속·보류·확인 작업은 `TODO.md`에 기록했다가 다음 작업 때 한꺼번에 처리하며, 해결한 항목은 완료 표시로 남기지 않고 `TODO.md`에서 삭제한다.
+- 당장 처리할 일이 아닌 후속·보류·확인 작업은 `TODO.md`에 기록했다가 다음 작업 때 한꺼번에 처리하며, 해결한 항목은 완료 표시로 남기지 않고 `TODO.md`에서 삭제한다. (사용자 요청 끝에 `> todo`가 붙으면 즉시 구현하지 않고 `TODO.md`에 추가한다.)
 - Mac 저장소(`~/Documents/GitHub/get-together`)는 `auto-improve.mjs`가 매 실행 시 자동으로 `git pull`하므로, 외부에서 수동 `git pull`이 필요한 경우 반드시 `.dev-data/auto-improve.lock` 파일이 없는지(실행 중이 아닌지) 확인한 뒤 실행한다.
 
 ---
