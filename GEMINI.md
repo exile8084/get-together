@@ -22,6 +22,7 @@
   - `--model opus`: 구조·로직 변경이 명백히 복잡한 작업에만 사용
 - 위임 작업이 끝나면 Gemini가 변경 내용을 검토한 뒤 커밋하고 GitHub에 `push`한다.
 - `public/api/index.php`와 `dev-server.mjs`의 API 명세는 항상 동기화한다 (한쪽을 수정하면 다른 쪽도 함께 수정).
+- 화면 문구는 `src/phrases.ts`(`PHRASES`)를 단일 출처로 관리한다. 문구 추가·수정 시 `src/phrases.ts`에 반영하고, 사용자가 `src/phrases.ts`를 수정한 경우 해당 문구를 그대로 유지한다.
 - 변경 후에는 `npm run build` 통과를 확인한다.
 
 ---
