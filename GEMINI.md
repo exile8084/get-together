@@ -20,6 +20,7 @@
 - **역할 분담**: Gemini는 질문 응답·분석·계획 수립을 담당하고, 코드 수정은 `claude -p` CLI에 위임한다. (직접 수정이나 터미널 전달을 명시적으로 지시한 경우는 예외)
   - `--model sonnet` (기본): 단순한 작업 및 판단이 애매한 작업
   - `--model opus`: 구조·로직 변경이 명백히 복잡한 작업에만 사용
+  - `*.md` 문서 파일 생성·수정 및 프로젝트 규칙 정리는 위임 없이 Gemini가 직접 처리한다.
 - 위임 작업이 끝나면 Gemini가 변경 내용을 검토한 뒤 커밋하고 GitHub에 `push`한다.
 - `public/api/index.php`와 `dev-server.mjs`의 API 명세는 항상 동기화한다 (한쪽을 수정하면 다른 쪽도 함께 수정).
 - 화면 문구는 `src/phrases.ts`(`PHRASES`)를 단일 출처로 관리한다. 문구 추가·수정 시 `src/phrases.ts`에 반영하고, 사용자가 `src/phrases.ts`를 수정한 경우 해당 문구를 그대로 유지한다.
