@@ -1,4 +1,5 @@
 api/data/*.db
 api/data/*.db-*
 api/data/secret.php
+api/data/webhook.php
 api/data/uploads/
