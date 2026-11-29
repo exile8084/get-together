@@ -6,6 +6,7 @@
 import { spawn } from 'node:child_process';
 import { appendFileSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import tls from 'node:tls';
 import { fileURLToPath } from 'node:url';
 
 const NAS_HOST = process.env.NAS_HOST || 'exile@192.168.0.214';
@@ -16,6 +17,11 @@ const AGY_BIN =
   process.env.AGY_BIN || (process.platform === 'win32' ? 'C:\\Users\\exile\\AppData\\Local\\agy\\bin\\agy.exe' : 'agy');
 const CLAUDE_BIN =
   process.env.CLAUDE_BIN || (process.platform === 'win32' ? 'C:\\Users\\exile\\.local\\bin\\claude.exe' : 'claude');
+const NOTIFY_EMAIL = process.env.NOTIFY_EMAIL || '';
+const SMTP_HOST = process.env.SMTP_HOST || 'smtp.gmail.com';
+const SMTP_PORT = Number(process.env.SMTP_PORT || 465);
+const SMTP_USER = process.env.SMTP_USER || NOTIFY_EMAIL;
+const SMTP_PASS = process.env.SMTP_PASS || '';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEV_DATA_DIR = path.join(ROOT, '.dev-data');
@@ -32,6 +38,7 @@ const CLAUDE_TIMEOUT_MS = 30 * MINUTE;
 const BUILD_TIMEOUT_MS = 5 * MINUTE;
 const DEPLOY_POLL_INTERVAL_MS = 5_000;
 const DEPLOY_POLL_TIMEOUT_MS = 90_000;
+const SMTP_TIMEOUT_MS = 15_000;
 
 const MAX_NOTE_LENGTH = 1000; // API의 aiNote 길이 제한과 동일
 
@@ -473,6 +480,109 @@ async function waitForDeploy(previousSha) {
 }
 
 // ---------------------------------------------------------------------------
+// 이메일 알림 (SMTPS)
+// ---------------------------------------------------------------------------
+
+/** 암묵적 TLS SMTP로 NOTIFY_EMAIL에 텍스트 메일을 보낸다. 설정이 비어 있으면 아무것도 하지 않는다. */
+async function sendEmail({ subject, text }) {
+  if (!NOTIFY_EMAIL || !SMTP_USER || !SMTP_PASS) return;
+
+  const base64 = (value) => Buffer.from(value, 'utf8').toString('base64');
+  const message = [
+    `From: get-together <${SMTP_USER}>`,
+    `To: ${NOTIFY_EMAIL}`,
+    `Subject: =?UTF-8?B?${base64(subject)}?=`,
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset=UTF-8',
+    'Content-Transfer-Encoding: base64',
+    '',
+    ...(base64(text).match(/.{1,76}/g) ?? []),
+    '.',
+  ].join('\r\n');
+  // 각 단계는 보낼 내용(첫 단계는 서버 인사 대기)과 기대하는 응답 코드다.
+  const steps = [
+    { name: '접속', expect: [220] },
+    { name: 'EHLO', send: 'EHLO localhost', expect: [250] },
+    { name: 'AUTH LOGIN', send: 'AUTH LOGIN', expect: [334] },
+    { name: '사용자 인증', send: base64(SMTP_USER), expect: [334] },
+    { name: '비밀번호 인증', send: base64(SMTP_PASS), expect: [235] },
+    { name: 'MAIL FROM', send: `MAIL FROM:<${SMTP_USER}>`, expect: [250] },
+    { name: 'RCPT TO', send: `RCPT TO:<${NOTIFY_EMAIL}>`, expect: [250, 251] },
+    { name: 'DATA', send: 'DATA', expect: [354] },
+    { name: '본문 전송', send: message, expect: [250] },
+    { name: 'QUIT', send: 'QUIT', expect: [221] },
+  ];
+
+  await new Promise((resolve, reject) => {
+    const socket = tls.connect({ host: SMTP_HOST, port: SMTP_PORT, servername: SMTP_HOST });
+    let buffer = '';
+    let step = 0;
+    let settled = false;
+
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      // QUIT 단계까지 왔다면 메일은 이미 접수된 상태다.
+      if (error && step < steps.length - 1) reject(error);
+      else resolve();
+    };
+    const timer = setTimeout(
+      () => finish(new Error(`SMTP 시간 초과 (${SMTP_TIMEOUT_MS / 1000}초)`)),
+      SMTP_TIMEOUT_MS,
+    );
+
+    socket.setEncoding('utf8');
+    socket.on('data', (chunk) => {
+      buffer += chunk;
+      let end;
+      while (!settled && (end = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, end).replace(/\r$/, '');
+        buffer = buffer.slice(end + 1);
+        // 멀티라인 응답(250-...)은 마지막 줄(250 ...)이 올 때까지 기다린다.
+        if (/^\d{3}-/.test(line)) continue;
+        if (!steps[step].expect.includes(Number(line.slice(0, 3)))) {
+          finish(new Error(`SMTP ${steps[step].name} 실패: ${line}`));
+        } else if (step === steps.length - 1) {
+          finish();
+        } else {
+          step += 1;
+          socket.write(`${steps[step].send}\r\n`);
+        }
+      }
+    });
+    socket.on('error', finish);
+    socket.on('close', () => finish(new Error('SMTP 연결이 예기치 않게 종료되었습니다.')));
+  });
+}
+
+/** 관리자 확인이 필요한 요청을 이메일로 알린다. 발송에 실패해도 예외를 던지지 않는다. */
+async function notifyNeedsReview(feedback, reason) {
+  try {
+    await sendEmail({
+      subject: `[개선 요청 검토 필요] #${feedback.id} ${feedback.title}`,
+      text: [
+        `요청 번호: #${feedback.id}`,
+        `작성자: ${feedback.created_by_name}`,
+        `제목: ${feedback.title}`,
+        '',
+        '[내용]',
+        feedback.content,
+        '',
+        '[AI 판단 사유]',
+        reason,
+        '',
+        `요청 시각: ${feedback.created_at}`,
+        `알림 시각: ${new Date().toISOString()}`,
+      ].join('\n'),
+    });
+  } catch (error) {
+    log(`#${feedback.id} 알림 이메일 발송 실패: ${error.message}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // 요청 처리
 // ---------------------------------------------------------------------------
 
@@ -492,7 +602,9 @@ async function processFeedback(feedback) {
 
     const plan = await requestPlan(feedback);
     if (!plan) {
-      await updateFeedbackStatus(id, 'needs_review', 'AI가 요청을 제대로 판단하지 못했어요. 관리자가 직접 확인할게요.');
+      const note = 'AI가 요청을 제대로 판단하지 못했어요. 관리자가 직접 확인할게요.';
+      await updateFeedbackStatus(id, 'needs_review', note);
+      await notifyNeedsReview(feedback, note);
       return true;
     }
     log(`#${id} 판별: ${plan.decision} - ${plan.reason}`);
@@ -502,8 +614,10 @@ async function processFeedback(feedback) {
     }
     if (plan.decision !== 'safe' || !plan.plan) {
       const note =
-        plan.decision === 'safe' ? 'AI가 어떻게 고칠지 정하지 못했어요. 관리자가 직접 확인할게요.' : plan.reason;
-      await updateFeedbackStatus(id, 'needs_review', note || '관리자가 직접 확인해야 하는 요청이에요.');
+        (plan.decision === 'safe' ? 'AI가 어떻게 고칠지 정하지 못했어요. 관리자가 직접 확인할게요.' : plan.reason) ||
+        '관리자가 직접 확인해야 하는 요청이에요.';
+      await updateFeedbackStatus(id, 'needs_review', note);
+      await notifyNeedsReview(feedback, note);
       return true;
     }
     summary = plan.reason || '요청하신 내용을 앱에 반영했어요.';
@@ -527,11 +641,9 @@ async function processFeedback(feedback) {
       if (headMoved) throw new Error('수정 중 HEAD가 변경되었습니다.');
       await rollbackTree();
       modifying = false;
-      await updateFeedbackStatus(
-        id,
-        'needs_review',
-        'AI가 자동으로 고칠 수 있는 범위 안에서 처리하지 못했어요. 관리자가 직접 확인할게요.',
-      );
+      const note = 'AI가 자동으로 고칠 수 있는 범위 안에서 처리하지 못했어요. 관리자가 직접 확인할게요.';
+      await updateFeedbackStatus(id, 'needs_review', note);
+      await notifyNeedsReview(feedback, note);
       return true;
     }
     log(`#${id} 변경 파일: ${files.join(', ')}`);
@@ -546,11 +658,9 @@ async function processFeedback(feedback) {
       log(`#${id} 빌드 실패:\n${tail(`${build.stdout}\n${build.stderr}`)}`);
       await rollbackTree();
       modifying = false;
-      await updateFeedbackStatus(
-        id,
-        'needs_review',
-        'AI가 고친 내용이 자동 점검을 통과하지 못해 적용하지 않았어요. 관리자가 직접 확인할게요.',
-      );
+      const note = 'AI가 고친 내용이 자동 점검을 통과하지 못해 적용하지 않았어요. 관리자가 직접 확인할게요.';
+      await updateFeedbackStatus(id, 'needs_review', note);
+      await notifyNeedsReview(feedback, note);
       return true;
     }
 
@@ -611,6 +721,7 @@ async function processFeedback(feedback) {
     }
     try {
       await updateFeedbackStatus(id, status, note, pushed ? commitSha : '');
+      if (status === 'needs_review') await notifyNeedsReview(feedback, note);
     } catch (updateError) {
       log(`#${id} 상태 갱신 실패 (수동 확인 필요): ${updateError.message}`);
       canContinue = false;
