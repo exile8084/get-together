@@ -10,6 +10,8 @@ import type {
   GatheringInput,
   Member,
   MemberUpdateInput,
+  NextGathering,
+  NextGatheringInput,
   Photo,
   SessionData,
 } from './types';
@@ -107,6 +109,12 @@ export async function updateGathering(id: number, input: GatheringInput): Promis
 
 export async function deleteGathering(id: number): Promise<void> {
   await request<{ ok: true }>('delete_gathering', { id });
+}
+
+/** 다음 모임 예정일을 저장한다. `scheduledAt`이 빈 문자열이면 해제하고 null을 돌려준다. */
+export async function updateNextGathering(input: NextGatheringInput): Promise<NextGathering | null> {
+  const data = await request<{ ok: true; nextGathering: NextGathering | null }>('update_next_gathering', input);
+  return data.nextGathering;
 }
 
 // ---------------------------------------------------------------------------

@@ -85,7 +85,25 @@ export type SessionData =
       hasGeminiKey: boolean;
       /** 관리자에게만 '검토 필요' 개선 요청 수를 제공 (일반 멤버는 0) */
       needsReviewCount: number;
+      /** 다음 모임 예정 정보 (설정되지 않았으면 null) */
+      nextGathering: NextGathering | null;
     };
+
+export interface NextGathering {
+  /** `YYYY-MM-DD` 또는 `YYYY-MM-DDTHH:MM` */
+  scheduledAt: string;
+  place: string;
+  memo: string;
+  updatedByName: string;
+  updatedAt: string;
+}
+
+export interface NextGatheringInput {
+  /** `YYYY-MM-DD` 또는 `YYYY-MM-DDTHH:MM` (빈 문자열이면 예정일 해제) */
+  scheduledAt: string;
+  place: string;
+  memo: string;
+}
 
 export type AuthenticatedSession = Extract<SessionData, { authenticated: true }>;
 

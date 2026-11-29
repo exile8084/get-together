@@ -90,6 +90,38 @@ export const PHRASES = {
     allMembers: '전체',
   },
 
+  // 다음 모임 예정일
+  nextGathering: {
+    bannerTitle: '다음 모임',
+    dDayBefore: (days: number) => `D-${days}`,
+    dDayToday: '오늘',
+    dDayAfter: (days: number) => `D+${days}`,
+    set: '다음 모임 예정일 설정',
+    setShort: '예정일 설정',
+    change: '변경',
+    changeLabel: '다음 모임 예정일 변경',
+    remove: '예정일 해제',
+    modalTitleSet: '다음 모임 예정일 설정',
+    modalTitleEdit: '다음 모임 예정일 변경',
+    dateLabel: '예정 날짜',
+    timeLabel: '예정 시간',
+    clearTime: '예정 시간 지우기',
+    placeLabel: '장소',
+    placePlaceholder: '예: 강남역 00식당',
+    memoLabel: '메모',
+    memoPlaceholder: '예: 각자 회비 3만 원 준비',
+    dateRequired: '예정 날짜를 입력해 주세요.',
+    dateInvalid: '예정 날짜 형식이 올바르지 않습니다.',
+    saving: '저장 중...',
+    submit: '저장',
+    saveFailed: '예정일 저장에 실패했습니다.',
+    removeConfirm: '다음 모임 예정일을 해제할까요?',
+    removeFailed: '예정일 해제에 실패했습니다.',
+    saved: '다음 모임 예정일을 저장했습니다.',
+    removed: '다음 모임 예정일을 해제했습니다.',
+    updatedBy: (name: string) => `${name}님이 설정`,
+  },
+
   // 모임 목록
   list: {
     sectionLabel: '모임 목록',

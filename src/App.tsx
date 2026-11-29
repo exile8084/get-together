@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookHeart,
+  CalendarClock,
+  CalendarPlus,
   Camera,
   CircleAlert,
   CircleCheck,
   Hammer,
   LoaderCircle,
   LogOut,
+  MapPin,
   NotebookPen,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -20,14 +24,15 @@ import { ApiError, getAvatarUrl, getGatherings, getSession, logout } from './api
 import AiChatModal from './components/AiChatModal';
 import AiIcon from './components/AiIcon';
 import FeedbackModal from './components/FeedbackModal';
-import GatheringCard from './components/GatheringCard';
+import GatheringCard, { formatMetAt } from './components/GatheringCard';
 import GatheringDetailModal from './components/GatheringDetailModal';
 import GatheringFormModal from './components/GatheringFormModal';
 import LoginView from './components/LoginView';
 import MemberListModal from './components/MemberListModal';
+import NextGatheringModal from './components/NextGatheringModal';
 import SettingsModal from './components/SettingsModal';
 import { PHRASES } from './phrases';
-import type { AuthenticatedSession, Gathering } from './types';
+import type { AuthenticatedSession, Gathering, NextGathering } from './types';
 
 type ToastType = 'success' | 'error';
 
@@ -43,6 +48,18 @@ const DEFAULT_TITLE: string = PHRASES.common.defaultAppTitle;
 
 function normalize(text: string): string {
   return text.toLocaleLowerCase('ko-KR').normalize('NFC');
+}
+
+/** 예정일(`YYYY-MM-DD...`)과 오늘(로컬 날짜)의 차이로 D-Day 문구를 만든다. */
+function formatDDay(scheduledAt: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(scheduledAt);
+  if (!m) return '';
+  const target = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const now = new Date();
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const diff = Math.round((target - today) / 86400000);
+  if (diff === 0) return PHRASES.nextGathering.dDayToday;
+  return diff > 0 ? PHRASES.nextGathering.dDayBefore(diff) : PHRASES.nextGathering.dDayAfter(-diff);
 }
 
 export default function App() {
@@ -64,6 +81,7 @@ export default function App() {
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [membersOpen, setMembersOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
+  const [nextGatheringOpen, setNextGatheringOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'account' | 'admin'>('account');
 
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -86,6 +104,7 @@ export default function App() {
     setFeedbackOpen(false);
     setMembersOpen(false);
     setAiOpen(false);
+    setNextGatheringOpen(false);
     setSearch('');
     setSelectedMembers([]);
   }, []);
@@ -160,7 +179,8 @@ export default function App() {
   }, [sessionMemberId, loadGatherings]);
 
   // ---- 모달이 열려 있으면 배경 스크롤 잠금 ----
-  const anyModalOpen = detailId !== null || form !== null || settingsOpen || feedbackOpen || membersOpen || aiOpen;
+  const anyModalOpen =
+    detailId !== null || form !== null || settingsOpen || feedbackOpen || membersOpen || aiOpen || nextGatheringOpen;
   useEffect(() => {
     if (!anyModalOpen) return;
     const prev = document.body.style.overflow;
@@ -241,6 +261,16 @@ export default function App() {
   const closeFeedback = useCallback(() => setFeedbackOpen(false), []);
   const closeMembers = useCallback(() => setMembersOpen(false), []);
   const closeAi = useCallback(() => setAiOpen(false), []);
+  const closeNextGathering = useCallback(() => setNextGatheringOpen(false), []);
+
+  const handleNextGatheringChange = useCallback(
+    (nextGathering: NextGathering | null, message: string) => {
+      setSession((prev) => (prev ? { ...prev, nextGathering } : prev));
+      setNextGatheringOpen(false);
+      showToast(message);
+    },
+    [showToast],
+  );
 
   const handleGeminiKeyChange = useCallback((hasGeminiKey: boolean) => {
     setSession((prev) => (prev ? { ...prev, hasGeminiKey } : prev));
@@ -336,6 +366,7 @@ export default function App() {
 
   const filtering = search.trim() !== '' || selectedMembers.length > 0;
   const reviewCount = session.me.isAdmin ? session.needsReviewCount : 0;
+  const nextGathering = session.nextGathering ?? null;
 
   return (
     <div className="min-h-dvh bg-paper">
@@ -430,6 +461,52 @@ export default function App() {
       </header>
 
       <main className="mx-auto max-w-5xl px-4 pt-4 pb-24 sm:px-6 sm:pt-6">
+        {/* 다음 모임 예정 */}
+        {nextGathering && (
+          <section
+            className="mb-4 rounded-2xl border border-accent-200 bg-accent-50 p-4 shadow-sm"
+            aria-label={PHRASES.nextGathering.bannerTitle}
+          >
+            <div className="flex min-w-0 items-start gap-3">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-white text-accent-600 ring-1 ring-accent-200">
+                <CalendarClock className="size-5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                  <h2 className="text-sm font-bold text-accent-700">{PHRASES.nextGathering.bannerTitle}</h2>
+                  <span className="shrink-0 rounded-full bg-accent-500 px-2 py-0.5 text-xs font-bold text-white">
+                    {formatDDay(nextGathering.scheduledAt)}
+                  </span>
+                </div>
+                <p className="mt-1 break-words text-base font-bold text-ink">{formatMetAt(nextGathering.scheduledAt)}</p>
+                {nextGathering.place && (
+                  <p className="mt-1 flex min-w-0 items-start gap-1 text-sm text-stone-700">
+                    <MapPin className="mt-0.5 size-4 shrink-0 text-accent-500" aria-hidden="true" />
+                    <span className="min-w-0 break-words">{nextGathering.place}</span>
+                  </p>
+                )}
+                {nextGathering.memo && (
+                  <p className="mt-1 text-sm break-words whitespace-pre-line text-stone-600">{nextGathering.memo}</p>
+                )}
+                {nextGathering.updatedByName && (
+                  <p className="mt-1.5 truncate text-xs text-stone-400">
+                    {PHRASES.nextGathering.updatedBy(nextGathering.updatedByName)}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setNextGatheringOpen(true)}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-accent-200 bg-white px-3 py-1.5 text-xs font-semibold text-accent-700 transition hover:bg-accent-100"
+                aria-label={PHRASES.nextGathering.changeLabel}
+              >
+                <Pencil className="size-3.5" aria-hidden="true" />
+                {PHRASES.nextGathering.change}
+              </button>
+            </div>
+          </section>
+        )}
+
         {/* 요약 · 검색 */}
         <section className="rounded-2xl border border-stone-200/80 bg-white p-4 shadow-sm">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-stone-600">
@@ -445,6 +522,18 @@ export default function App() {
               {PHRASES.search.totalPhotos.after}
             </span>
             {filtering && <span className="text-accent-600">{PHRASES.search.resultCount(filtered.length)}</span>}
+            {!nextGathering && (
+              <button
+                type="button"
+                onClick={() => setNextGatheringOpen(true)}
+                className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-accent-200 bg-accent-50 px-3 py-1 text-xs font-semibold text-accent-700 transition hover:bg-accent-100"
+                aria-label={PHRASES.nextGathering.set}
+              >
+                <CalendarPlus className="size-3.5" aria-hidden="true" />
+                <span className="hidden min-[400px]:inline">{PHRASES.nextGathering.set}</span>
+                <span className="min-[400px]:hidden">{PHRASES.nextGathering.setShort}</span>
+              </button>
+            )}
           </div>
 
           <div className="relative mt-3">
@@ -662,6 +751,15 @@ export default function App() {
             setSettingsTab('admin');
             setSettingsOpen(true);
           }}
+          onError={handleError}
+        />
+      )}
+
+      {nextGatheringOpen && (
+        <NextGatheringModal
+          nextGathering={nextGathering}
+          onClose={closeNextGathering}
+          onChange={handleNextGatheringChange}
           onError={handleError}
         />
       )}
