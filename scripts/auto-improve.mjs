@@ -647,7 +647,7 @@ async function processFeedback(feedback) {
   let summary = '';
 
   try {
-    if ((await updateFeedbackStatus(id, 'in_progress', '')) === 0) return true;
+    if ((await updateFeedbackStatus(id, 'reviewing', '')) === 0) return true;
 
     const { plan, detail: planFailure } = await requestPlan(feedback);
     if (!plan) {
@@ -687,6 +687,7 @@ async function processFeedback(feedback) {
 
     modifying = true;
     log(`#${id} claude(${plan.model}) 수정 시작`);
+    await updateFeedbackStatus(id, 'in_progress', '');
     await applyPlan(plan);
 
     const files = await changedFiles();
