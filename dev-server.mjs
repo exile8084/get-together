@@ -39,7 +39,7 @@ const IMAGE_TYPES = {
   'image/heif': 'heif',
 };
 const ALLOWED_NAME_EXTS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif'];
-const FEEDBACK_STATUSES = ['open', 'in_progress', 'done', 'needs_review', 'rejected'];
+const FEEDBACK_STATUSES = ['open', 'reviewing', 'in_progress', 'done', 'needs_review', 'rejected'];
 const AVATAR_TYPES = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
