@@ -13,6 +13,7 @@ interface FeedbackModalProps {
 
 const MAX_TITLE_LEN = 80;
 const MAX_CONTENT_LEN = 2000;
+const POLL_INTERVAL_MS = 5000;
 
 const STATUS_BADGES: Record<FeedbackStatus, { label: string; className: string }> = {
   open: { label: '접수됨', className: 'bg-orange-100 text-orange-700' },
@@ -50,6 +51,8 @@ export default function FeedbackModal({ me, onClose, onToast, onError }: Feedbac
   const [formError, setFormError] = useState('');
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [updatingId, setUpdatingId] = useState<number | null>(null);
+  // 등록·삭제·상태 변경 전에 보낸 폴링 응답이 변경 결과를 덮어쓰지 않도록 구분한다
+  const mutationVersionRef = useRef(0);
 
   const loadFeedbacks = useCallback(async () => {
     setLoading(true);
@@ -67,6 +70,41 @@ export default function FeedbackModal({ me, onClose, onToast, onError }: Feedbac
   useEffect(() => {
     void loadFeedbacks();
   }, [loadFeedbacks]);
+
+  const hasActive = feedbacks.some((f) => f.status === 'open' || f.status === 'in_progress');
+
+  // 처리 대기·진행 중인 요청이 있는 동안 목록을 조용히 갱신한다
+  useEffect(() => {
+    if (loading || !hasActive) return;
+    let cancelled = false;
+    let inFlight = false;
+
+    async function poll() {
+      if (inFlight || document.hidden) return;
+      inFlight = true;
+      const version = mutationVersionRef.current;
+      try {
+        const next = await getFeedbacks();
+        if (!cancelled && version === mutationVersionRef.current) setFeedbacks(next);
+      } catch (err) {
+        if (!cancelled && isAuthError(err)) onError(err);
+      } finally {
+        inFlight = false;
+      }
+    }
+
+    function onVisibilityChange() {
+      void poll();
+    }
+
+    const timer = window.setInterval(() => void poll(), POLL_INTERVAL_MS);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [loading, hasActive, onError]);
 
   function requestClose() {
     if (saving) return;
@@ -95,7 +133,9 @@ export default function FeedbackModal({ me, onClose, onToast, onError }: Feedbac
     setFormError('');
     try {
       const created = await createFeedback(title.trim(), content.trim());
-      setFeedbacks((prev) => [created, ...prev]);
+      mutationVersionRef.current += 1;
+      // 폴링이 먼저 가져온 경우의 중복을 막는다
+      setFeedbacks((prev) => [created, ...prev.filter((f) => f.id !== created.id)]);
       setTitle('');
       setContent('');
       onToast('개선 요청을 등록했습니다.');
@@ -113,6 +153,7 @@ export default function FeedbackModal({ me, onClose, onToast, onError }: Feedbac
     setDeletingId(feedback.id);
     try {
       await deleteFeedback(feedback.id);
+      mutationVersionRef.current += 1;
       setFeedbacks((prev) => prev.filter((f) => f.id !== feedback.id));
       onToast('개선 요청을 삭제했습니다.');
     } catch (err) {
@@ -129,6 +170,7 @@ export default function FeedbackModal({ me, onClose, onToast, onError }: Feedbac
     setUpdatingId(feedback.id);
     try {
       const updated = await updateFeedbackStatus(feedback.id, status);
+      mutationVersionRef.current += 1;
       setFeedbacks((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
       onToast(`요청 상태를 '${STATUS_BADGES[status].label}'로 변경했습니다.`);
     } catch (err) {
@@ -309,7 +351,10 @@ function FeedbackItem({
   return (
     <li className={cardClass}>
       <div className="flex min-w-0 items-start gap-2">
-        <span className={`mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${badge.className}`}>
+        <span
+          className={`mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${badge.className}`}
+        >
+          {feedback.status === 'in_progress' && <LoaderCircle className="size-3 animate-spin" aria-hidden="true" />}
           {badge.label}
         </span>
         <h4 className="min-w-0 flex-1 font-semibold break-words text-ink">{feedback.title}</h4>
