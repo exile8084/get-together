@@ -455,7 +455,7 @@ async function requestPlan(feedback) {
   );
   const plan = parseDecision(stdout);
   if (!plan) log(`agy 응답 해석 실패: ${tail(stdout)}`);
-  return plan;
+  return { plan, detail: plan ? '' : `agy 응답 해석 실패:\n${tail(stdout, 1500)}` };
 }
 
 // ---------------------------------------------------------------------------
@@ -605,7 +605,7 @@ async function sendEmail({ subject, text }) {
 }
 
 /** 관리자 확인이 필요한 요청을 이메일로 알린다. 발송에 실패해도 예외를 던지지 않는다. */
-async function notifyNeedsReview(feedback, reason) {
+async function notifyNeedsReview(feedback, reason, detail = '') {
   try {
     const sent = await sendEmail({
       subject: `[개선 요청 검토 필요] #${feedback.id} ${feedback.title}`,
@@ -620,6 +620,7 @@ async function notifyNeedsReview(feedback, reason) {
         '[AI 판단 사유]',
         reason,
         '',
+        ...(detail ? ['[상세 오류 / 로그]', tail(detail, 3000), ''] : []),
         `요청 시각: ${feedback.created_at}`,
         `알림 시각: ${new Date().toISOString()}`,
       ].join('\n'),
@@ -648,11 +649,11 @@ async function processFeedback(feedback) {
   try {
     if ((await updateFeedbackStatus(id, 'in_progress', '')) === 0) return true;
 
-    const plan = await requestPlan(feedback);
+    const { plan, detail: planFailure } = await requestPlan(feedback);
     if (!plan) {
       const note = 'AI가 요청을 제대로 판단하지 못했어요. 관리자가 직접 확인할게요.';
       await updateFeedbackStatus(id, 'needs_review', note);
-      await notifyNeedsReview(feedback, note);
+      await notifyNeedsReview(feedback, note, planFailure);
       return true;
     }
     if (!feedback.title.trim() && plan.generatedTitle) {
@@ -669,7 +670,9 @@ async function processFeedback(feedback) {
         (plan.decision === 'safe' ? 'AI가 어떻게 고칠지 정하지 못했어요. 관리자가 직접 확인할게요.' : plan.reason) ||
         '관리자가 직접 확인해야 하는 요청이에요.';
       await updateFeedbackStatus(id, 'needs_review', note);
-      await notifyNeedsReview(feedback, note);
+      // critical은 AI 판단 사유가 reason에 담기므로, 계획이 비어 있는 경우에만 상세 내용을 남긴다.
+      const detail = plan.decision === 'safe' ? `agy가 safe로 판별했지만 plan이 비어 있음\nAI 설명: ${plan.reason || '(없음)'}` : '';
+      await notifyNeedsReview(feedback, note, detail);
       return true;
     }
     summary = plan.reason || '요청하신 내용을 앱에 반영했어요.';
@@ -697,7 +700,8 @@ async function processFeedback(feedback) {
       modifying = false;
       const note = 'AI가 자동으로 고칠 수 있는 범위 안에서 처리하지 못했어요. 관리자가 직접 확인할게요.';
       await updateFeedbackStatus(id, 'needs_review', note);
-      await notifyNeedsReview(feedback, note);
+      const syncDetail = backendUnsynced ? '\npublic/api/index.php와 dev-server.mjs 중 한쪽만 수정됨' : '';
+      await notifyNeedsReview(feedback, note, `변경 파일: ${files.join(', ') || '(없음)'}${syncDetail}`);
       return true;
     }
     log(`#${id} 변경 파일: ${files.join(', ')}`);
@@ -716,17 +720,21 @@ async function processFeedback(feedback) {
       // Windows OpenSSH는 종료 코드를 신뢰할 수 없어 출력 문구로 판정한다.
       const phpPassed = phpCheck.stdout.includes('No syntax errors detected');
       if (nodeCheck.code !== 0 || !phpPassed) {
+        // 두 검사가 모두 실패해도 메일 길이 제한(3000자) 안에 검사명이 남도록 출력을 각각 자른다.
+        const failures = [];
         if (nodeCheck.code !== 0) {
           log(`#${id} dev-server.mjs 문법 검사 실패:\n${tail(nodeCheck.stderr || nodeCheck.stdout)}`);
+          failures.push(`node --check (dev-server.mjs) 실패:\n${tail(`${nodeCheck.stdout}\n${nodeCheck.stderr}`, 1400)}`);
         }
         if (!phpPassed) {
           log(`#${id} PHP 문법 검사 실패:\n${tail(`${phpCheck.stdout}\n${phpCheck.stderr}`)}`);
+          failures.push(`php -l (public/api/index.php) 실패:\n${tail(`${phpCheck.stdout}\n${phpCheck.stderr}`, 1400)}`);
         }
         await rollbackTree();
         modifying = false;
         const note = 'AI가 고친 내용이 자동 점검을 통과하지 못해 적용하지 않았어요. 관리자가 직접 확인할게요.';
         await updateFeedbackStatus(id, 'needs_review', note);
-        await notifyNeedsReview(feedback, note);
+        await notifyNeedsReview(feedback, note, failures.join('\n\n'));
         return true;
       }
     }
@@ -743,7 +751,7 @@ async function processFeedback(feedback) {
       modifying = false;
       const note = 'AI가 고친 내용이 자동 점검을 통과하지 못해 적용하지 않았어요. 관리자가 직접 확인할게요.';
       await updateFeedbackStatus(id, 'needs_review', note);
-      await notifyNeedsReview(feedback, note);
+      await notifyNeedsReview(feedback, note, `npm run build 실패:\n${tail(`${build.stdout}\n${build.stderr}`, 2900)}`);
       return true;
     }
 
@@ -804,7 +812,7 @@ async function processFeedback(feedback) {
     }
     try {
       await updateFeedbackStatus(id, status, note, pushed ? commitSha : '');
-      if (status === 'needs_review') await notifyNeedsReview(feedback, note);
+      if (status === 'needs_review') await notifyNeedsReview(feedback, note, error.stack ?? error.message);
     } catch (updateError) {
       log(`#${id} 상태 갱신 실패 (수동 확인 필요): ${updateError.message}`);
       canContinue = false;
