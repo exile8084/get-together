@@ -1,6 +1,7 @@
 // api/index.php?action=... 호출 래퍼
 // 상대 경로를 사용해 웹 루트(/)와 하위 폴더(/get-together/) 배포 모두 호환한다.
 import { createAvatarBlob, createOptimizedThumb } from './imageUtils';
+import { PHRASES } from './phrases';
 import type {
   ChatMessage,
   Feedback,
@@ -46,10 +47,10 @@ async function parseResponse<T>(res: Response): Promise<T> {
     const message =
       data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
         ? data.error
-        : `요청에 실패했습니다. (${res.status})`;
+        : PHRASES.api.requestFailed(res.status);
     throw new ApiError(res.status, message);
   }
-  if (data === null) throw new ApiError(res.status, '서버 응답을 해석할 수 없습니다.');
+  if (data === null) throw new ApiError(res.status, PHRASES.api.invalidResponse);
   return data as T;
 }
 
@@ -64,7 +65,7 @@ async function request<T>(action: string, body?: unknown): Promise<T> {
       cache: 'no-store',
     });
   } catch {
-    throw new ApiError(0, '서버에 연결할 수 없습니다. 네트워크 상태를 확인해 주세요.');
+    throw new ApiError(0, PHRASES.api.networkError);
   }
   return parseResponse<T>(res);
 }
@@ -123,7 +124,7 @@ export async function uploadPhoto(
   onProgress?: (ratio: number) => void,
 ): Promise<Photo> {
   if (file.size > MAX_ORIGINAL_BYTES) {
-    throw new ApiError(413, `'${file.name}' 파일이 25MB를 초과합니다.`);
+    throw new ApiError(413, PHRASES.api.fileTooLarge(file.name));
   }
   const { thumbBlob, width, height } = await createOptimizedThumb(file);
 
@@ -163,12 +164,12 @@ export async function uploadPhoto(
         data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
           ? data.error
           : xhr.status === 413
-            ? '업로드 용량이 너무 큽니다.'
-            : `사진 업로드에 실패했습니다. (${xhr.status})`;
+            ? PHRASES.api.uploadTooLarge
+            : PHRASES.api.photoUploadFailed(xhr.status);
       reject(new ApiError(xhr.status, message));
     };
-    xhr.onerror = () => reject(new ApiError(0, '사진 업로드 중 네트워크 오류가 발생했습니다.'));
-    xhr.onabort = () => reject(new ApiError(0, '사진 업로드가 취소되었습니다.'));
+    xhr.onerror = () => reject(new ApiError(0, PHRASES.api.photoUploadNetworkError));
+    xhr.onabort = () => reject(new ApiError(0, PHRASES.api.photoUploadAborted));
     xhr.send(form);
   });
 }
@@ -244,7 +245,7 @@ export async function updateMyProfile(nickname: string, birthday: string): Promi
 export async function uploadMyAvatar(file: File): Promise<string> {
   const blob = await createAvatarBlob(file);
   if (blob.size > MAX_THUMB_BYTES) {
-    throw new ApiError(413, '프로필 사진은 2MB 이하만 업로드할 수 있습니다.');
+    throw new ApiError(413, PHRASES.api.avatarTooLarge);
   }
   const form = new FormData();
   form.append('avatar', blob, blob === file ? file.name : 'avatar.jpg');
@@ -257,7 +258,7 @@ export async function uploadMyAvatar(file: File): Promise<string> {
       cache: 'no-store',
     });
   } catch {
-    throw new ApiError(0, '프로필 사진 업로드 중 네트워크 오류가 발생했습니다.');
+    throw new ApiError(0, PHRASES.api.avatarUploadNetworkError);
   }
   const data = await parseResponse<{ ok: true; avatarId: string }>(res);
   return data.avatarId;

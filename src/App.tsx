@@ -26,6 +26,7 @@ import GatheringFormModal from './components/GatheringFormModal';
 import LoginView from './components/LoginView';
 import MemberListModal from './components/MemberListModal';
 import SettingsModal from './components/SettingsModal';
+import { PHRASES } from './phrases';
 import type { AuthenticatedSession, Gathering } from './types';
 
 type ToastType = 'success' | 'error';
@@ -38,7 +39,7 @@ interface Toast {
 
 type FormState = { mode: 'create' } | { mode: 'edit'; gathering: Gathering } | null;
 
-const DEFAULT_TITLE = '우리들의 모임';
+const DEFAULT_TITLE: string = PHRASES.common.defaultAppTitle;
 
 function normalize(text: string): string {
   return text.toLocaleLowerCase('ko-KR').normalize('NFC');
@@ -105,13 +106,13 @@ export default function App() {
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) {
         resetToLogin();
-        showToast('로그인이 만료되었습니다. 다시 로그인해 주세요.', 'error');
+        showToast(PHRASES.app.sessionExpired, 'error');
         return;
       }
       if (err instanceof ApiError && err.status === 403) {
         void loadSession().catch(() => undefined);
       }
-      showToast(err instanceof Error ? err.message : '요청 처리 중 오류가 발생했습니다.', 'error');
+      showToast(err instanceof Error ? err.message : PHRASES.app.requestError, 'error');
     },
     [resetToLogin, showToast, loadSession],
   );
@@ -122,7 +123,7 @@ export default function App() {
     try {
       await loadSession();
     } catch (err) {
-      setBootError(err instanceof Error ? err.message : '서버에 연결할 수 없습니다.');
+      setBootError(err instanceof Error ? err.message : PHRASES.app.serverUnreachable);
     } finally {
       setBooting(false);
     }
@@ -146,7 +147,7 @@ export default function App() {
       if (err instanceof ApiError && err.status === 401) {
         handleError(err);
       } else {
-        setListError(err instanceof Error ? err.message : '모임 목록을 불러오지 못했습니다.');
+        setListError(err instanceof Error ? err.message : PHRASES.list.loadFailed);
       }
     } finally {
       setListLoading(false);
@@ -232,7 +233,7 @@ export default function App() {
       // 서버 오류여도 화면은 로그인으로 전환
     }
     resetToLogin();
-    showToast('로그아웃했습니다.');
+    showToast(PHRASES.app.loggedOut);
   }
 
   const closeDetail = useCallback(() => setDetailId(null), []);
@@ -252,7 +253,7 @@ export default function App() {
   const refreshMembers = useCallback(async () => {
     try {
       const data = await loadSession();
-      if (!data.authenticated) showToast('다시 로그인해 주세요.', 'error');
+      if (!data.authenticated) showToast(PHRASES.app.loginAgain, 'error');
     } catch (err) {
       handleError(err);
     }
@@ -263,7 +264,7 @@ export default function App() {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-paper text-stone-500">
         <LoaderCircle className="size-7 animate-spin text-accent-500" aria-hidden="true" />
-        <p className="text-sm">불러오는 중...</p>
+        <p className="text-sm">{PHRASES.common.loading}</p>
       </div>
     );
   }
@@ -279,7 +280,7 @@ export default function App() {
           className="inline-flex items-center gap-1.5 rounded-xl bg-accent-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-accent-600"
         >
           <RefreshCw className="size-4" aria-hidden="true" />
-          다시 시도
+          {PHRASES.common.retry}
         </button>
       </div>
     );
@@ -308,7 +309,7 @@ export default function App() {
             type="button"
             onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
             className="-mr-1 shrink-0 rounded p-0.5 opacity-70 hover:opacity-100"
-            aria-label="알림 닫기"
+            aria-label={PHRASES.app.toastClose}
           >
             <X className="size-4" />
           </button>
@@ -325,7 +326,7 @@ export default function App() {
           onLoggedIn={(data) => {
             setAppTitle(data.appTitle || DEFAULT_TITLE);
             setSession(data);
-            showToast(`${data.me.name}님, 반가워요!`);
+            showToast(PHRASES.app.welcome(data.me.name));
           }}
         />
         {toastLayer}
@@ -362,8 +363,8 @@ export default function App() {
               type="button"
               onClick={() => setAiOpen(true)}
               className="flex size-8 shrink-0 items-center justify-center rounded-full text-stone-600 transition hover:bg-stone-200/60 min-[400px]:size-9"
-              aria-label="AI 채팅"
-              title="AI 모임 비서"
+              aria-label={PHRASES.header.aiChat}
+              title={PHRASES.header.aiChatTitle}
             >
               <AiIcon className="size-5" />
             </button>
@@ -371,8 +372,8 @@ export default function App() {
               type="button"
               onClick={() => setMembersOpen(true)}
               className="flex size-8 shrink-0 items-center justify-center rounded-full text-stone-600 transition hover:bg-stone-200/60 min-[400px]:size-9"
-              aria-label="멤버 명단"
-              title="멤버 명단"
+              aria-label={PHRASES.header.members}
+              title={PHRASES.header.members}
             >
               <Users className="size-5" />
             </button>
@@ -383,8 +384,8 @@ export default function App() {
                 setSettingsOpen(true);
               }}
               className="flex size-8 shrink-0 items-center justify-center rounded-full text-stone-600 transition hover:bg-stone-200/60 min-[400px]:size-9"
-              aria-label="설정"
-              title="설정"
+              aria-label={PHRASES.header.settings}
+              title={PHRASES.header.settings}
             >
               <Settings className="size-5" />
             </button>
@@ -392,8 +393,8 @@ export default function App() {
               type="button"
               onClick={() => setFeedbackOpen(true)}
               className="relative flex size-8 shrink-0 items-center justify-center rounded-full text-stone-600 transition hover:bg-stone-200/60 min-[400px]:size-9"
-              aria-label={reviewCount > 0 ? `개선 요청 (검토 필요 ${reviewCount}건)` : '개선 요청'}
-              title={reviewCount > 0 ? `개선 요청 · 검토 필요 ${reviewCount}건` : '개선 요청'}
+              aria-label={reviewCount > 0 ? PHRASES.header.feedbackWithReviewLabel(reviewCount) : PHRASES.header.feedback}
+              title={reviewCount > 0 ? PHRASES.header.feedbackWithReviewTitle(reviewCount) : PHRASES.header.feedback}
             >
               <Hammer className="size-5" />
               {reviewCount > 0 && (
@@ -409,8 +410,8 @@ export default function App() {
               type="button"
               onClick={() => void handleLogout()}
               className="flex size-8 shrink-0 items-center justify-center rounded-full text-stone-600 transition hover:bg-stone-200/60 min-[400px]:size-9"
-              aria-label="로그아웃"
-              title="로그아웃"
+              aria-label={PHRASES.header.logout}
+              title={PHRASES.header.logout}
             >
               <LogOut className="size-5" />
             </button>
@@ -419,11 +420,11 @@ export default function App() {
             type="button"
             onClick={() => setForm({ mode: 'create' })}
             className="inline-flex shrink-0 items-center gap-1 rounded-full bg-accent-500 py-2 pr-2.5 pl-2 text-sm font-semibold text-white shadow-sm transition hover:bg-accent-600 min-[400px]:pr-3.5 min-[400px]:pl-2.5"
-            aria-label="새 모임 기록"
+            aria-label={PHRASES.header.newGathering}
           >
             <Plus className="size-4" aria-hidden="true" />
-            <span className="hidden sm:inline">새 모임 기록</span>
-            <span className="sm:hidden">기록</span>
+            <span className="hidden sm:inline">{PHRASES.header.newGathering}</span>
+            <span className="sm:hidden">{PHRASES.header.newGatheringShort}</span>
           </button>
         </div>
       </header>
@@ -433,14 +434,17 @@ export default function App() {
         <section className="rounded-2xl border border-stone-200/80 bg-white p-4 shadow-sm">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-stone-600">
             <span className="flex items-center gap-1.5">
-              <NotebookPen className="size-4 text-accent-500" aria-hidden="true" />총{' '}
-              <strong className="text-ink">{gatherings.length}</strong>번의 모임
+              <NotebookPen className="size-4 text-accent-500" aria-hidden="true" />
+              {PHRASES.search.totalGatherings.before}{' '}
+              <strong className="text-ink">{gatherings.length}</strong>
+              {PHRASES.search.totalGatherings.after}
             </span>
             <span className="flex items-center gap-1.5">
               <Camera className="size-4 text-accent-500" aria-hidden="true" />
-              사진 <strong className="text-ink">{totalPhotos}</strong>장
+              {PHRASES.search.totalPhotos.before} <strong className="text-ink">{totalPhotos}</strong>
+              {PHRASES.search.totalPhotos.after}
             </span>
-            {filtering && <span className="text-accent-600">검색 결과 {filtered.length}건</span>}
+            {filtering && <span className="text-accent-600">{PHRASES.search.resultCount(filtered.length)}</span>}
           </div>
 
           <div className="relative mt-3">
@@ -452,8 +456,8 @@ export default function App() {
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="장소, 제목, 메뉴, 메모, 참석자 검색"
-              aria-label="모임 검색"
+              placeholder={PHRASES.search.placeholder}
+              aria-label={PHRASES.search.inputLabel}
               className="w-full rounded-xl border border-stone-200 bg-stone-50 py-2.5 pr-10 pl-9 text-base text-ink outline-none transition placeholder:text-stone-400 focus:border-accent-400 focus:bg-white focus:ring-4 focus:ring-accent-100"
             />
             {search && (
@@ -461,7 +465,7 @@ export default function App() {
                 type="button"
                 onClick={() => setSearch('')}
                 className="absolute top-1/2 right-1.5 flex size-8 -translate-y-1/2 items-center justify-center rounded-lg text-stone-400 hover:bg-stone-100 hover:text-stone-600"
-                aria-label="검색어 지우기"
+                aria-label={PHRASES.search.clearInput}
               >
                 <X className="size-4" />
               </button>
@@ -480,7 +484,7 @@ export default function App() {
                     : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-50'
                 }`}
               >
-                전체
+                {PHRASES.search.allMembers}
               </button>
               {activeMembers.map(({ id, name }) => {
                 const active = selectedMembers.includes(name);
@@ -506,11 +510,11 @@ export default function App() {
         </section>
 
         {/* 모임 목록 */}
-        <section className="mt-5" aria-label="모임 목록">
+        <section className="mt-5" aria-label={PHRASES.list.sectionLabel}>
           {listLoading && gatherings.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-3 py-20 text-stone-500">
               <LoaderCircle className="size-7 animate-spin text-accent-500" aria-hidden="true" />
-              <p className="text-sm">모임 기록을 불러오는 중...</p>
+              <p className="text-sm">{PHRASES.list.loading}</p>
             </div>
           ) : listError ? (
             <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
@@ -522,7 +526,7 @@ export default function App() {
                 className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-100"
               >
                 <RefreshCw className="size-4" aria-hidden="true" />
-                다시 불러오기
+                {PHRASES.common.reload}
               </button>
             </div>
           ) : gatherings.length === 0 ? (
@@ -530,14 +534,15 @@ export default function App() {
               <div className="mb-4 flex size-16 items-center justify-center rounded-2xl bg-accent-100 text-accent-600">
                 <NotebookPen className="size-8" aria-hidden="true" />
               </div>
-              <p className="text-lg font-bold text-ink">첫 모임 기록을 남겨보세요!</p>
-              <p className="mt-1.5 text-sm text-stone-500">언제, 어디서, 누구와 무엇을 먹었는지 함께 기록해요.</p>
+              <p className="text-lg font-bold text-ink">{PHRASES.list.emptyTitle}</p>
+              <p className="mt-1.5 text-sm text-stone-500">{PHRASES.list.emptyDescription}</p>
               <button
                 type="button"
                 onClick={() => setForm({ mode: 'create' })}
                 className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-accent-500 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-accent-600"
               >
-                <Plus className="size-4" aria-hidden="true" />새 모임 기록하기
+                <Plus className="size-4" aria-hidden="true" />
+                {PHRASES.list.emptyAction}
               </button>
             </div>
           ) : filtered.length === 0 ? (
@@ -545,8 +550,8 @@ export default function App() {
               <Search className="size-8 text-stone-300" aria-hidden="true" />
               <p className="text-sm text-stone-600">
                 {search.trim() === '' && selectedMembers.length > 1
-                  ? '선택한 멤버가 모두 함께한 모임이 없어요.'
-                  : '조건에 맞는 모임이 없어요.'}
+                  ? PHRASES.list.noMatchAllMembers
+                  : PHRASES.list.noMatch}
               </p>
               <button
                 type="button"
@@ -556,7 +561,7 @@ export default function App() {
                 }}
                 className="mt-1 text-sm font-semibold text-accent-600 hover:underline"
               >
-                검색 조건 초기화
+                {PHRASES.list.resetFilters}
               </button>
             </div>
           ) : (
@@ -564,9 +569,9 @@ export default function App() {
               {groupedByYear.map((group) => (
                 <div key={group.year}>
                   <h2 className="mb-2.5 flex items-center gap-2 text-sm font-bold text-stone-500">
-                    {group.year}년
+                    {PHRASES.list.yearHeading(group.year)}
                     <span className="h-px flex-1 bg-stone-200" aria-hidden="true" />
-                    <span className="text-xs font-medium text-stone-400">{group.items.length}개</span>
+                    <span className="text-xs font-medium text-stone-400">{PHRASES.common.countItems(group.items.length)}</span>
                   </h2>
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                     {group.items.map((g) => (
@@ -590,7 +595,7 @@ export default function App() {
           onDeleted={(id) => {
             setGatherings((prev) => prev.filter((g) => g.id !== id));
             setDetailId(null);
-            showToast('모임 기록을 삭제했습니다.');
+            showToast(PHRASES.list.deleted);
           }}
           onToast={showToast}
           onError={handleError}

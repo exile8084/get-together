@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Check, Image as ImageIcon, ImagePlus, LoaderCircle, Plus, Undo2, UserPlus, X } from 'lucide-react';
 import { ApiError, MAX_ORIGINAL_BYTES, createGathering, deletePhoto, getPhotoUrl, updateGathering, uploadPhoto } from '../api';
+import { PHRASES } from '../phrases';
 import type { Gathering, GatheringInput, Member, Photo } from '../types';
 
 interface GatheringFormModalProps {
@@ -87,7 +88,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
 
   function requestClose() {
     if (saving) return;
-    if (dirty && !window.confirm('작성 중인 내용이 저장되지 않습니다. 닫을까요?')) return;
+    if (dirty && !window.confirm(PHRASES.common.unsavedConfirm)) return;
     onClose();
   }
 
@@ -172,7 +173,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
     const tooLarge = files.filter((f) => f.size > MAX_ORIGINAL_BYTES);
     const accepted = files.filter((f) => f.size <= MAX_ORIGINAL_BYTES);
     if (tooLarge.length > 0) {
-      setError(`25MB를 초과한 사진 ${tooLarge.length}장은 제외했습니다.`);
+      setError(PHRASES.form.tooLargeExcluded(tooLarge.length));
     }
     if (accepted.length === 0) return;
     markDirty();
@@ -209,11 +210,11 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
     if (saving) return;
 
     if (date === '') {
-      setError('모임 날짜를 입력해 주세요.');
+      setError(PHRASES.form.dateRequired);
       return;
     }
     if (place.trim() === '') {
-      setError('장소를 입력해 주세요.');
+      setError(PHRASES.form.placeRequired);
       return;
     }
 
@@ -233,7 +234,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
 
     setSaving(true);
     setError('');
-    setProgressText('모임을 저장하는 중...');
+    setProgressText(PHRASES.form.progressSaving);
 
     let saved: Gathering;
     try {
@@ -245,7 +246,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
         onError(err);
         return;
       }
-      setError(err instanceof Error ? err.message : '저장에 실패했습니다.');
+      setError(err instanceof Error ? err.message : PHRASES.form.saveFailed);
       return;
     }
 
@@ -257,12 +258,12 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
     for (let i = 0; i < toRemove.length; i += 1) {
       const photo = toRemove[i];
       if (!photo) continue;
-      setProgressText(`사진 삭제 중 (${i + 1}/${toRemove.length})`);
+      setProgressText(PHRASES.form.progressDeletingPhoto(i + 1, toRemove.length));
       try {
         await deletePhoto(photo.id);
         photos = photos.filter((p) => p.id !== photo.id);
       } catch (err) {
-        failures.push(err instanceof Error ? err.message : '사진 삭제 실패');
+        failures.push(err instanceof Error ? err.message : PHRASES.form.photoDeleteFailed);
       }
     }
 
@@ -272,24 +273,24 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
     for (let i = 0; i < files.length; i += 1) {
       const pending = files[i];
       if (!pending) continue;
-      setProgressText(`사진 업로드 중 (${i + 1}/${files.length}) 0%`);
+      setProgressText(PHRASES.form.progressUploading(i + 1, files.length, 0));
       try {
         const photo = await uploadPhoto(saved.id, pending.file, (ratio) =>
-          setProgressText(`사진 업로드 중 (${i + 1}/${files.length}) ${Math.round(ratio * 100)}%`),
+          setProgressText(PHRASES.form.progressUploading(i + 1, files.length, Math.round(ratio * 100))),
         );
         photos = [...photos, photo];
         uploaded += 1;
       } catch (err) {
-        failures.push(err instanceof Error ? err.message : `'${pending.file.name}' 업로드 실패`);
+        failures.push(err instanceof Error ? err.message : PHRASES.common.uploadFailed(pending.file.name));
       }
     }
 
     const result: Gathering = { ...saved, photos };
-    const base = isEdit ? '모임 기록을 수정했습니다.' : '새 모임을 기록했습니다.';
+    const base = isEdit ? PHRASES.form.savedEdit : PHRASES.form.savedCreate;
     if (failures.length > 0) {
-      onSaved(result, `${base} 단, 사진 처리 ${failures.length}건 실패: ${failures[0]}`, 'error');
+      onSaved(result, PHRASES.form.savedWithFailures(base, failures.length, failures[0] ?? ''), 'error');
     } else {
-      onSaved(result, uploaded > 0 ? `${base} (사진 ${uploaded}장 추가)` : base, 'success');
+      onSaved(result, uploaded > 0 ? PHRASES.form.savedWithPhotos(base, uploaded) : base, 'success');
     }
   }
 
@@ -314,14 +315,14 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
       >
         <div className="flex items-center justify-between gap-3 border-b border-stone-200 bg-white px-4 py-3.5 sm:px-6">
           <h2 id="gathering-form-title" className="text-lg font-bold text-ink">
-            {isEdit ? '모임 기록 수정' : '새 모임 기록'}
+            {isEdit ? PHRASES.form.titleEdit : PHRASES.form.titleCreate}
           </h2>
           <button
             type="button"
             onClick={requestClose}
             disabled={saving}
             className="-mr-1 flex size-9 items-center justify-center rounded-full text-stone-500 transition hover:bg-stone-100 disabled:opacity-40"
-            aria-label="닫기"
+            aria-label={PHRASES.common.close}
           >
             <X className="size-5" />
           </button>
@@ -335,7 +336,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
           <div className="space-y-3">
             <div className="min-w-0">
               <label htmlFor="gf-date" className={labelClass}>
-                모임 날짜 <span className="text-accent-500">*</span>
+                {PHRASES.form.dateLabel} <span className="text-accent-500">{PHRASES.common.required}</span>
               </label>
               <input
                 id="gf-date"
@@ -354,7 +355,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
             <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2">
               <div className="min-w-0">
                 <label htmlFor="gf-time" className={labelClass}>
-                  만난 시간 <span className="text-xs font-normal text-stone-400">(선택)</span>
+                  {PHRASES.form.metTimeLabel} <span className="text-xs font-normal text-stone-400">{PHRASES.common.optional}</span>
                 </label>
                 <div className="flex min-w-0 gap-1.5">
                   <input
@@ -375,7 +376,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
                         setTime('');
                       }}
                       className="flex shrink-0 items-center justify-center rounded-xl border border-stone-300 bg-white px-2.5 text-stone-500 transition hover:bg-stone-100"
-                      aria-label="만난 시간 지우기"
+                      aria-label={PHRASES.form.clearMetTime}
                     >
                       <X className="size-4" />
                     </button>
@@ -384,7 +385,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
               </div>
               <div className="min-w-0">
                 <label htmlFor="gf-end-time" className={labelClass}>
-                  헤어진 시간 <span className="text-xs font-normal text-stone-400">(선택)</span>
+                  {PHRASES.form.endTimeLabel} <span className="text-xs font-normal text-stone-400">{PHRASES.common.optional}</span>
                 </label>
                 <div className="flex min-w-0 gap-1.5">
                   <input
@@ -405,7 +406,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
                         setEndTime('');
                       }}
                       className="flex shrink-0 items-center justify-center rounded-xl border border-stone-300 bg-white px-2.5 text-stone-500 transition hover:bg-stone-100"
-                      aria-label="헤어진 시간 지우기"
+                      aria-label={PHRASES.form.clearEndTime}
                     >
                       <X className="size-4" />
                     </button>
@@ -418,7 +419,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
           {/* 장소 */}
           <div>
             <label htmlFor="gf-place" className={labelClass}>
-              장소 <span className="text-accent-500">*</span>
+              {PHRASES.form.placeLabel} <span className="text-accent-500">{PHRASES.common.required}</span>
             </label>
             <input
               id="gf-place"
@@ -430,7 +431,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
                 markDirty();
                 setPlace(e.target.value);
               }}
-              placeholder="예: 강남역 00식당"
+              placeholder={PHRASES.form.placePlaceholder}
               className={inputClass}
             />
           </div>
@@ -438,7 +439,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
           {/* 제목 */}
           <div>
             <label htmlFor="gf-title" className={labelClass}>
-              모임 제목 <span className="text-xs font-normal text-stone-400">(선택)</span>
+              {PHRASES.form.titleLabel} <span className="text-xs font-normal text-stone-400">{PHRASES.common.optional}</span>
             </label>
             <input
               id="gf-title"
@@ -449,7 +450,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
                 markDirty();
                 setTitle(e.target.value);
               }}
-              placeholder="예: 연말 송년회"
+              placeholder={PHRASES.form.titlePlaceholder}
               className={inputClass}
             />
           </div>
@@ -457,7 +458,8 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
           {/* 참석자 */}
           <div>
             <p className={labelClass}>
-              참석자 <span className="text-xs font-normal text-stone-400">{attendees.length}명</span>
+              {PHRASES.form.attendeesLabel}{' '}
+              <span className="text-xs font-normal text-stone-400">{PHRASES.common.countPeople(attendees.length)}</span>
             </p>
             {memberNames.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
@@ -484,7 +486,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
             )}
 
             {guestAttendees.length > 0 && (
-              <ul className="mt-2.5 flex flex-wrap gap-1.5" aria-label="게스트 참석자">
+              <ul className="mt-2.5 flex flex-wrap gap-1.5" aria-label={PHRASES.form.guestAttendees}>
                 {guestAttendees.map((name) => (
                   <li
                     key={name}
@@ -495,7 +497,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
                       type="button"
                       onClick={() => removeAttendee(name)}
                       className="flex size-5 shrink-0 items-center justify-center rounded-full text-stone-500 hover:bg-stone-300"
-                      aria-label={`${name} 삭제`}
+                      aria-label={PHRASES.common.deleteLabel(name)}
                     >
                       <X className="size-3" />
                     </button>
@@ -511,8 +513,8 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
                 maxLength={MAX_ATTENDEE_LEN}
                 onChange={(e) => setAttendeeInput(e.target.value)}
                 onKeyDown={handleGuestKeyDown}
-                placeholder="직접 이름 입력 (게스트 등)"
-                aria-label="참석자 이름 직접 입력"
+                placeholder={PHRASES.form.guestPlaceholder}
+                aria-label={PHRASES.form.guestInputLabel}
                 className={inputClass}
               />
               <button
@@ -521,7 +523,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
                 className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-stone-300 bg-white px-3 text-sm font-medium text-stone-700 transition hover:bg-stone-100"
               >
                 <UserPlus className="size-4" aria-hidden="true" />
-                추가
+                {PHRASES.common.add}
               </button>
             </div>
           </div>
@@ -529,7 +531,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
           {/* 메뉴 */}
           <div>
             <label htmlFor="gf-menu" className={labelClass}>
-              먹은 메뉴 <span className="text-xs font-normal text-stone-400">(쉼표 또는 Enter로 추가)</span>
+              {PHRASES.form.menuLabel} <span className="text-xs font-normal text-stone-400">{PHRASES.form.menuHint}</span>
             </label>
             <div className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-2.5 py-2 transition focus-within:border-accent-400 focus-within:ring-4 focus-within:ring-accent-100">
               {menus.map((menu) => (
@@ -545,7 +547,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
                       setMenus((prev) => prev.filter((m) => m !== menu));
                     }}
                     className="flex size-5 shrink-0 items-center justify-center rounded text-accent-500 hover:bg-accent-100"
-                    aria-label={`${menu} 삭제`}
+                    aria-label={PHRASES.common.deleteLabel(menu)}
                   >
                     <X className="size-3" />
                   </button>
@@ -563,7 +565,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
                     setMenuInput('');
                   }
                 }}
-                placeholder={menus.length === 0 ? '예: 삼겹살, 냉면, 하이볼' : '메뉴 추가'}
+                placeholder={menus.length === 0 ? PHRASES.form.menuPlaceholderEmpty : PHRASES.form.menuPlaceholderMore}
                 className="min-w-[8rem] flex-1 bg-transparent px-1 py-1 text-base text-ink outline-none placeholder:text-stone-400"
               />
             </div>
@@ -572,7 +574,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
           {/* 메모 */}
           <div>
             <label htmlFor="gf-memo" className={labelClass}>
-              메모 · 후기 <span className="text-xs font-normal text-stone-400">(선택)</span>
+              {PHRASES.form.memoLabel} <span className="text-xs font-normal text-stone-400">{PHRASES.common.optional}</span>
             </label>
             <textarea
               id="gf-memo"
@@ -583,7 +585,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
                 markDirty();
                 setMemo(e.target.value);
               }}
-              placeholder="그날의 이야기, 기억하고 싶은 순간을 남겨보세요."
+              placeholder={PHRASES.form.memoPlaceholder}
               className={`${inputClass} resize-y leading-relaxed`}
             />
             <p className="mt-1 text-right text-xs text-stone-400">{memo.length} / 2000</p>
@@ -593,9 +595,9 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
           <div>
             <div className="mb-1.5 flex items-center justify-between gap-2">
               <p className="text-sm font-semibold text-stone-700">
-                사진{' '}
+                {PHRASES.form.photosLabel}{' '}
                 <span className="text-xs font-normal text-stone-400">
-                  {existingPhotos.length - removedPhotoIds.size + pendingFiles.length}장
+                  {PHRASES.form.photoCount(existingPhotos.length - removedPhotoIds.size + pendingFiles.length)}
                 </span>
               </p>
               <button
@@ -604,7 +606,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
                 className="inline-flex items-center gap-1.5 rounded-full border border-accent-200 bg-accent-50 px-3 py-1.5 text-xs font-semibold text-accent-700 transition hover:bg-accent-100"
               >
                 <ImagePlus className="size-3.5" aria-hidden="true" />
-                사진 선택
+                {PHRASES.form.selectPhotos}
               </button>
               <input
                 ref={fileInputRef}
@@ -623,8 +625,8 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
                 className="flex w-full flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-stone-300 bg-white py-6 text-sm text-stone-500 transition hover:border-accent-300 hover:text-accent-600"
               >
                 <ImagePlus className="size-6" aria-hidden="true" />
-                여러 장을 한 번에 선택할 수 있어요
-                <span className="text-xs text-stone-400">원본 화질 그대로 저장됩니다 (장당 최대 25MB)</span>
+                {PHRASES.form.photoPickHint}
+                <span className="text-xs text-stone-400">{PHRASES.form.photoPickNote}</span>
               </button>
             ) : (
               <ul className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 sm:gap-2">
@@ -641,7 +643,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
                       />
                       {removed && (
                         <span className="absolute inset-x-0 bottom-0 bg-red-600/85 py-0.5 text-center text-[11px] font-semibold text-white">
-                          삭제 예정
+                          {PHRASES.form.pendingDelete}
                         </span>
                       )}
                       <button
@@ -650,7 +652,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
                         className={`absolute top-1 right-1 flex size-7 items-center justify-center rounded-full text-white backdrop-blur-sm transition ${
                           removed ? 'bg-stone-700/80 hover:bg-stone-800' : 'bg-black/55 hover:bg-red-600'
                         }`}
-                        aria-label={removed ? '삭제 취소' : '사진 삭제'}
+                        aria-label={removed ? PHRASES.form.undoDelete : PHRASES.form.deletePhoto}
                       >
                         {removed ? <Undo2 className="size-3.5" /> : <X className="size-3.5" />}
                       </button>
@@ -661,13 +663,13 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
                   <li key={pending.key} className="relative aspect-square overflow-hidden rounded-xl bg-stone-200">
                     <PendingPreview pending={pending} />
                     <span className="absolute bottom-1 left-1 rounded-md bg-accent-500/90 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                      새 사진
+                      {PHRASES.form.newPhoto}
                     </span>
                     <button
                       type="button"
                       onClick={() => removePending(pending.key)}
                       className="absolute top-1 right-1 flex size-7 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition hover:bg-red-600"
-                      aria-label="선택 취소"
+                      aria-label={PHRASES.form.cancelSelection}
                     >
                       <X className="size-3.5" />
                     </button>
@@ -678,7 +680,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     className="flex size-full items-center justify-center rounded-xl border-2 border-dashed border-stone-300 text-stone-400 transition hover:border-accent-300 hover:text-accent-500"
-                    aria-label="사진 더 추가"
+                    aria-label={PHRASES.form.addMorePhotos}
                   >
                     <Plus className="size-6" />
                   </button>
@@ -706,7 +708,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
               onClick={requestClose}
               className="rounded-xl border border-stone-300 px-4 py-2.5 text-sm font-semibold text-stone-600 transition hover:bg-stone-100"
             >
-              취소
+              {PHRASES.common.cancel}
             </button>
           )}
           <button
@@ -714,7 +716,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
             disabled={saving}
             className="ml-auto inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-accent-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-accent-600 disabled:opacity-60 sm:max-w-[12rem]"
           >
-            {saving ? '저장 중...' : isEdit ? '수정 완료' : '기록 저장'}
+            {saving ? PHRASES.form.saving : isEdit ? PHRASES.form.submitEdit : PHRASES.form.submitCreate}
           </button>
         </div>
       </form>

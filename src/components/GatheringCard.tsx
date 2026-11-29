@@ -1,8 +1,9 @@
 import { CalendarDays, Camera, MapPin, UtensilsCrossed } from 'lucide-react';
 import { getPhotoUrl } from '../api';
+import { PHRASES } from '../phrases';
 import type { Gathering } from '../types';
 
-const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+const WEEKDAYS: readonly string[] = PHRASES.card.weekdays;
 
 interface ParsedMetAt {
   year: number;
@@ -30,7 +31,7 @@ export function parseMetAt(metAt: string): ParsedMetAt | null {
 export function formatMetAt(metAt: string, endedAt?: string): string {
   const p = parseMetAt(metAt);
   if (!p) return metAt;
-  const date = `${p.year}년 ${p.month}월 ${p.day}일 (${p.weekday})`;
+  const date = PHRASES.card.dateWithWeekday(p.year, p.month, p.day, p.weekday);
   const end = endedAt && /^\d{2}:\d{2}$/.test(endedAt) ? endedAt : null;
   if (end) return p.time ? `${date} ${p.time} ~ ${end}` : `${date} ~ ${end}`;
   return p.time ? `${date} ${p.time}` : date;
@@ -73,7 +74,7 @@ export default function GatheringCard({ gathering, onOpen }: GatheringCardProps)
             <div className="flex size-14 shrink-0 flex-col items-center justify-center rounded-xl bg-white text-accent-600 shadow-sm">
               {parsed ? (
                 <>
-                  <span className="text-[11px] leading-none font-medium text-accent-500">{parsed.month}월</span>
+                  <span className="text-[11px] leading-none font-medium text-accent-500">{PHRASES.card.month(parsed.month)}</span>
                   <span className="mt-0.5 text-xl leading-none font-bold">{parsed.day}</span>
                 </>
               ) : (
@@ -82,7 +83,7 @@ export default function GatheringCard({ gathering, onOpen }: GatheringCardProps)
             </div>
             <div className="min-w-0">
               <p className="truncate text-xs font-medium text-accent-600">
-                {parsed ? `${parsed.year}년 · ${parsed.weekday}요일` : gathering.metAt}
+                {parsed ? PHRASES.card.yearWeekday(parsed.year, parsed.weekday) : gathering.metAt}
               </p>
               <p className="mt-0.5 truncate font-semibold text-ink">{gathering.place}</p>
             </div>
@@ -105,7 +106,7 @@ export default function GatheringCard({ gathering, onOpen }: GatheringCardProps)
           </div>
 
           {gathering.attendees.length > 0 && (
-            <ul className="flex flex-wrap gap-1.5" aria-label="참석자">
+            <ul className="flex flex-wrap gap-1.5" aria-label={PHRASES.card.attendees}>
               {gathering.attendees.slice(0, 8).map((name) => (
                 <li
                   key={name}
@@ -123,7 +124,7 @@ export default function GatheringCard({ gathering, onOpen }: GatheringCardProps)
           )}
 
           {gathering.menus.length > 0 && (
-            <ul className="flex flex-wrap items-center gap-1.5" aria-label="먹은 메뉴">
+            <ul className="flex flex-wrap items-center gap-1.5" aria-label={PHRASES.card.menus}>
               <li aria-hidden="true">
                 <UtensilsCrossed className="size-3.5 text-accent-500" />
               </li>
@@ -136,7 +137,7 @@ export default function GatheringCard({ gathering, onOpen }: GatheringCardProps)
                 </li>
               ))}
               {gathering.menus.length > 6 && (
-                <li className="text-xs text-stone-500">외 {gathering.menus.length - 6}개</li>
+                <li className="text-xs text-stone-500">{PHRASES.card.moreMenus(gathering.menus.length - 6)}</li>
               )}
             </ul>
           )}

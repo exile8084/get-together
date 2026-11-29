@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { ApiError, deleteGathering, deletePhoto, getPhotoUrl, uploadPhoto } from '../api';
+import { PHRASES } from '../phrases';
 import type { Gathering, Photo } from '../types';
 import { formatMetAt } from './GatheringCard';
 
@@ -104,7 +105,7 @@ export default function GatheringDetailModal({
         const latest = gatheringRef.current;
         onChange({ ...latest, photos: [...latest.photos, photo] });
       } catch (err) {
-        failures.push(err instanceof Error ? err.message : `'${file.name}' 업로드 실패`);
+        failures.push(err instanceof Error ? err.message : PHRASES.common.uploadFailed(file.name));
         if (err instanceof ApiError && err.status === 401) {
           onError(err);
           break;
@@ -113,20 +114,20 @@ export default function GatheringDetailModal({
     }
     setUpload(null);
     if (failures.length === 0) {
-      onToast(`사진 ${success}장을 추가했습니다.`);
+      onToast(PHRASES.detail.photosAdded(success));
     } else {
-      onToast(`${success}장 추가, ${failures.length}장 실패: ${failures[0]}`, 'error');
+      onToast(PHRASES.detail.photosPartiallyAdded(success, failures.length, failures[0] ?? ''), 'error');
     }
   }
 
   async function handleDeletePhoto(photo: Photo) {
-    if (!window.confirm('이 사진을 삭제할까요? 삭제한 사진은 되돌릴 수 없습니다.')) return;
+    if (!window.confirm(PHRASES.detail.deletePhotoConfirm)) return;
     setDeletingPhotoId(photo.id);
     try {
       await deletePhoto(photo.id);
       const latest = gatheringRef.current;
       onChange({ ...latest, photos: latest.photos.filter((p) => p.id !== photo.id) });
-      onToast('사진을 삭제했습니다.');
+      onToast(PHRASES.detail.photoDeleted);
     } catch (err) {
       onError(err);
     } finally {
@@ -136,8 +137,7 @@ export default function GatheringDetailModal({
 
   async function handleDeleteGathering() {
     const label = gathering.title || gathering.place;
-    const photoNote = photos.length > 0 ? `\n첨부된 사진 ${photos.length}장도 함께 삭제됩니다.` : '';
-    if (!window.confirm(`'${label}' 모임 기록을 삭제할까요?${photoNote}`)) return;
+    if (!window.confirm(PHRASES.detail.deleteConfirm(label, photos.length))) return;
     setDeleting(true);
     try {
       await deleteGathering(gathering.id);
@@ -177,7 +177,7 @@ export default function GatheringDetailModal({
             onClick={onClose}
             disabled={busy}
             className="-mr-1 flex size-9 shrink-0 items-center justify-center rounded-full text-stone-500 transition hover:bg-stone-100 disabled:opacity-40"
-            aria-label="닫기"
+            aria-label={PHRASES.common.close}
           >
             <X className="size-5" />
           </button>
@@ -194,7 +194,7 @@ export default function GatheringDetailModal({
             {gathering.attendees.length > 0 && (
               <div className="flex items-start gap-2">
                 <Users className="mt-1 size-4 shrink-0 text-accent-500" aria-hidden="true" />
-                <ul className="flex min-w-0 flex-wrap gap-1.5" aria-label="참석자">
+                <ul className="flex min-w-0 flex-wrap gap-1.5" aria-label={PHRASES.card.attendees}>
                   {gathering.attendees.map((name) => (
                     <li
                       key={name}
@@ -210,7 +210,7 @@ export default function GatheringDetailModal({
             {gathering.menus.length > 0 && (
               <div className="flex items-start gap-2">
                 <UtensilsCrossed className="mt-1 size-4 shrink-0 text-accent-500" aria-hidden="true" />
-                <ul className="flex min-w-0 flex-wrap gap-1.5" aria-label="먹은 메뉴">
+                <ul className="flex min-w-0 flex-wrap gap-1.5" aria-label={PHRASES.card.menus}>
                   {gathering.menus.map((menu) => (
                     <li
                       key={menu}
@@ -234,7 +234,7 @@ export default function GatheringDetailModal({
           <section className="mt-4">
             <div className="mb-2.5 flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-stone-700">
-                사진 <span className="text-stone-400">{photos.length}</span>
+                {PHRASES.detail.photos} <span className="text-stone-400">{photos.length}</span>
               </h3>
               <button
                 type="button"
@@ -243,7 +243,7 @@ export default function GatheringDetailModal({
                 className="inline-flex items-center gap-1.5 rounded-full bg-accent-500 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-accent-600 disabled:opacity-50"
               >
                 <ImagePlus className="size-3.5" aria-hidden="true" />
-                사진 추가
+                {PHRASES.detail.addPhotos}
               </button>
               <input
                 ref={fileInputRef}
@@ -260,7 +260,7 @@ export default function GatheringDetailModal({
                 <div className="flex items-center justify-between gap-2 text-xs font-medium text-accent-700">
                   <span className="flex items-center gap-1.5">
                     <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
-                    업로드 중 ({Math.min(upload.done + 1, upload.total)}/{upload.total})
+                    {PHRASES.detail.uploading(Math.min(upload.done + 1, upload.total), upload.total)}
                   </span>
                   <span>{uploadPercent}%</span>
                 </div>
@@ -281,7 +281,7 @@ export default function GatheringDetailModal({
                 className="flex w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-stone-300 bg-white py-8 text-sm text-stone-500 transition hover:border-accent-300 hover:text-accent-600"
               >
                 <ImagePlus className="size-6" aria-hidden="true" />
-                아직 사진이 없어요. 추억을 남겨보세요!
+                {PHRASES.detail.noPhotos}
               </button>
             ) : (
               <ul className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 sm:gap-2">
@@ -291,7 +291,7 @@ export default function GatheringDetailModal({
                       type="button"
                       onClick={() => setLightboxIndex(index)}
                       className="size-full"
-                      aria-label={`사진 ${index + 1} 크게 보기`}
+                      aria-label={PHRASES.detail.viewPhoto(index + 1)}
                     >
                       <img
                         src={getPhotoUrl(photo.id, 'thumb')}
@@ -306,7 +306,7 @@ export default function GatheringDetailModal({
                       onClick={() => handleDeletePhoto(photo)}
                       disabled={busy || deletingPhotoId !== null}
                       className="absolute top-1 right-1 flex size-7 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition hover:bg-red-600 disabled:opacity-50"
-                      aria-label="사진 삭제"
+                      aria-label={PHRASES.detail.deletePhoto}
                     >
                       {deletingPhotoId === photo.id ? (
                         <LoaderCircle className="size-3.5 animate-spin" />
@@ -325,14 +325,14 @@ export default function GatheringDetailModal({
             {gathering.createdByName && (
               <p className="flex items-center gap-1.5">
                 <UserRound className="size-3.5 shrink-0" aria-hidden="true" />
-                작성: {gathering.createdByName}
+                {PHRASES.detail.createdBy(gathering.createdByName)}
                 {formatIsoDateTime(gathering.createdAt) && ` · ${formatIsoDateTime(gathering.createdAt)}`}
               </p>
             )}
             {gathering.updatedByName && gathering.updatedAt !== gathering.createdAt && (
               <p className="flex items-center gap-1.5">
                 <Pencil className="size-3.5 shrink-0" aria-hidden="true" />
-                최종 수정: {gathering.updatedByName}
+                {PHRASES.detail.updatedBy(gathering.updatedByName)}
                 {formatIsoDateTime(gathering.updatedAt) && ` · ${formatIsoDateTime(gathering.updatedAt)}`}
               </p>
             )}
@@ -352,7 +352,7 @@ export default function GatheringDetailModal({
             ) : (
               <Trash2 className="size-4" aria-hidden="true" />
             )}
-            삭제
+            {PHRASES.common.delete}
           </button>
           <button
             type="button"
@@ -361,7 +361,7 @@ export default function GatheringDetailModal({
             className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-ink px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-stone-700 disabled:opacity-50"
           >
             <Pencil className="size-4" aria-hidden="true" />
-            수정하기
+            {PHRASES.detail.edit}
           </button>
         </div>
       </div>
@@ -420,14 +420,14 @@ function Lightbox({ photos, index, onIndexChange, onClose }: LightboxProps) {
 
   if (!photo) return null;
 
-  const resolution = photo.width > 0 && photo.height > 0 ? `${photo.width} × ${photo.height}` : '해상도 정보 없음';
+  const resolution = photo.width > 0 && photo.height > 0 ? `${photo.width} × ${photo.height}` : PHRASES.lightbox.noResolution;
 
   return (
     <div
       className="animate-fade-in fixed inset-0 z-50 flex flex-col bg-black/95 text-white"
       role="dialog"
       aria-modal="true"
-      aria-label="사진 뷰어"
+      aria-label={PHRASES.lightbox.label}
       onClick={(e) => e.stopPropagation()}
     >
       <div className="flex items-center justify-between gap-2 px-3 py-2.5 pt-[max(0.625rem,env(safe-area-inset-top))]">
@@ -438,7 +438,7 @@ function Lightbox({ photos, index, onIndexChange, onClose }: LightboxProps) {
           type="button"
           onClick={onClose}
           className="flex size-10 items-center justify-center rounded-full bg-white/10 transition hover:bg-white/20"
-          aria-label="닫기"
+          aria-label={PHRASES.common.close}
         >
           <X className="size-5" />
         </button>
@@ -483,7 +483,7 @@ function Lightbox({ photos, index, onIndexChange, onClose }: LightboxProps) {
               type="button"
               onClick={prev}
               className="absolute top-1/2 left-2 flex size-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 transition hover:bg-black/60 sm:left-4"
-              aria-label="이전 사진"
+              aria-label={PHRASES.lightbox.prev}
             >
               <ChevronLeft className="size-6" />
             </button>
@@ -491,7 +491,7 @@ function Lightbox({ photos, index, onIndexChange, onClose }: LightboxProps) {
               type="button"
               onClick={next}
               className="absolute top-1/2 right-2 flex size-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 transition hover:bg-black/60 sm:right-4"
-              aria-label="다음 사진"
+              aria-label={PHRASES.lightbox.next}
             >
               <ChevronRight className="size-6" />
             </button>
@@ -504,7 +504,7 @@ function Lightbox({ photos, index, onIndexChange, onClose }: LightboxProps) {
           <div className="min-w-0 text-xs text-white/70">
             <p className="truncate font-medium text-white/90">{photo.originalName}</p>
             <p className="mt-0.5">
-              원본 {resolution} · {formatFileSize(photo.fileSize)}
+              {PHRASES.lightbox.originalInfo(resolution, formatFileSize(photo.fileSize))}
               {photo.uploadedByName && ` · ${photo.uploadedByName}`}
             </p>
           </div>
@@ -516,7 +516,7 @@ function Lightbox({ photos, index, onIndexChange, onClose }: LightboxProps) {
               className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-white/10 px-3.5 py-2 text-sm font-medium transition hover:bg-white/20 sm:flex-none"
             >
               <ExternalLink className="size-4" aria-hidden="true" />
-              원본 보기
+              {PHRASES.lightbox.viewOriginal}
             </a>
             <a
               href={getPhotoUrl(photo.id, 'original', true)}
@@ -524,7 +524,7 @@ function Lightbox({ photos, index, onIndexChange, onClose }: LightboxProps) {
               className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-accent-500 px-3.5 py-2 text-sm font-semibold transition hover:bg-accent-600 sm:flex-none"
             >
               <Download className="size-4" aria-hidden="true" />
-              원본 다운로드
+              {PHRASES.lightbox.downloadOriginal}
             </a>
           </div>
         </div>

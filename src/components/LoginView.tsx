@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { BookHeart, Eye, EyeOff, LoaderCircle, Lock } from 'lucide-react';
 import { login } from '../api';
+import { PHRASES } from '../phrases';
 import type { AuthenticatedSession } from '../types';
 
 interface LoginViewProps {
@@ -19,7 +20,7 @@ export default function LoginView({ appTitle, onLoggedIn }: LoginViewProps) {
     event.preventDefault();
     if (loading) return;
     if (password === '') {
-      setError('비밀번호를 입력해 주세요.');
+      setError(PHRASES.login.passwordRequired);
       return;
     }
     setLoading(true);
@@ -29,10 +30,10 @@ export default function LoginView({ appTitle, onLoggedIn }: LoginViewProps) {
       if (session.authenticated) {
         onLoggedIn(session);
       } else {
-        setError('로그인에 실패했습니다.');
+        setError(PHRASES.login.failed);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : '로그인에 실패했습니다.');
+      setError(err instanceof Error ? err.message : PHRASES.login.failed);
     } finally {
       setLoading(false);
     }
@@ -46,7 +47,7 @@ export default function LoginView({ appTitle, onLoggedIn }: LoginViewProps) {
             <BookHeart className="size-8" aria-hidden="true" />
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-ink">{appTitle}</h1>
-          <p className="mt-2 text-sm text-stone-500">함께한 순간들을 기록하는 우리만의 모임 일기장</p>
+          <p className="mt-2 text-sm text-stone-500">{PHRASES.login.subtitle}</p>
         </div>
 
         <form
@@ -55,7 +56,7 @@ export default function LoginView({ appTitle, onLoggedIn }: LoginViewProps) {
           noValidate
         >
           <label htmlFor="login-password" className="mb-2 block text-sm font-medium text-stone-700">
-            비밀번호
+            {PHRASES.login.passwordLabel}
           </label>
           <div className="relative">
             <Lock
@@ -69,14 +70,14 @@ export default function LoginView({ appTitle, onLoggedIn }: LoginViewProps) {
               onChange={(e) => setPassword(e.target.value)}
               autoComplete="current-password"
               autoFocus
-              placeholder="나만의 비밀번호를 입력하세요"
+              placeholder={PHRASES.login.passwordPlaceholder}
               className="w-full rounded-xl border border-stone-300 bg-stone-50 py-3 pr-11 pl-10 text-base text-ink outline-none transition placeholder:text-stone-400 focus:border-accent-400 focus:bg-white focus:ring-4 focus:ring-accent-100"
             />
             <button
               type="button"
               onClick={() => setShowPassword((v) => !v)}
               className="absolute top-1/2 right-1.5 flex size-9 -translate-y-1/2 items-center justify-center rounded-lg text-stone-400 transition hover:bg-stone-100 hover:text-stone-600"
-              aria-label={showPassword ? '비밀번호 숨기기' : '비밀번호 보기'}
+              aria-label={showPassword ? PHRASES.login.hidePassword : PHRASES.login.showPassword}
             >
               {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
             </button>
@@ -94,11 +95,11 @@ export default function LoginView({ appTitle, onLoggedIn }: LoginViewProps) {
             className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-accent-500 py-3 font-semibold text-white shadow-sm transition hover:bg-accent-600 disabled:opacity-60"
           >
             {loading && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}
-            {loading ? '확인 중...' : '들어가기'}
+            {loading ? PHRASES.login.submitting : PHRASES.login.submit}
           </button>
 
           <p className="mt-4 text-center text-xs leading-relaxed text-stone-400">
-            멤버별로 받은 비밀번호를 입력하면 자동으로 로그인됩니다.
+            {PHRASES.login.hint}
           </p>
         </form>
       </div>

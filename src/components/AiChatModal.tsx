@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { KeyRound, RotateCcw, Send, Settings, X } from 'lucide-react';
 import { ApiError, sendAiChat } from '../api';
+import { PHRASES } from '../phrases';
 import type { ChatMessage } from '../types';
 import AiIcon from './AiIcon';
 
@@ -17,12 +18,7 @@ interface AiChatModalProps {
 const MAX_MESSAGES = 20;
 const MAX_TEXT_LEN = 2000;
 
-const SUGGESTIONS = [
-  '우리 제일 자주 먹은 메뉴가 뭐야?',
-  '최근에 안 먹은 메뉴로 다음 모임 메뉴 추천해줘',
-  '모임 횟수랑 멤버별 참석 랭킹 알려줘',
-  '내가 가장 최근에 참석한 모임은 언제 어디야?',
-];
+const SUGGESTIONS = PHRASES.aiChat.suggestions;
 
 /**
  * 서버로 보낼 대화 기록을 한도에 맞게 줄인다.
@@ -87,7 +83,7 @@ export default function AiChatModal({ hasGeminiKey, isAdmin, onClose, onOpenSett
       setMessages(previous);
       setDraft((current) => (current === '' ? question : current));
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) onError(err);
-      else setError(err instanceof Error ? err.message : 'AI 응답을 가져오지 못했습니다.');
+      else setError(err instanceof Error ? err.message : PHRASES.aiChat.replyFailed);
     } finally {
       if (pendingRef.current === requestId) {
         pendingRef.current = null;
@@ -131,7 +127,7 @@ export default function AiChatModal({ hasGeminiKey, isAdmin, onClose, onOpenSett
         <div className="flex items-center justify-between gap-2 border-b border-stone-200 bg-white px-4 py-3.5 sm:px-6">
           <h2 id="ai-chat-title" className="flex min-w-0 items-center gap-2 text-lg font-bold text-ink">
             <AiIcon className="size-6 shrink-0 text-accent-500" />
-            <span className="truncate">AI 모임 비서</span>
+            <span className="truncate">{PHRASES.aiChat.title}</span>
           </h2>
           <div className="flex shrink-0 items-center gap-1">
             {messages.length > 0 && (
@@ -141,14 +137,14 @@ export default function AiChatModal({ hasGeminiKey, isAdmin, onClose, onOpenSett
                 className="inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-semibold text-stone-500 transition hover:bg-stone-100"
               >
                 <RotateCcw className="size-3.5" aria-hidden="true" />
-                대화 초기화
+                {PHRASES.aiChat.reset}
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
               className="-mr-1 flex size-9 shrink-0 items-center justify-center rounded-full text-stone-500 transition hover:bg-stone-100"
-              aria-label="닫기"
+              aria-label={PHRASES.common.close}
             >
               <X className="size-5" />
             </button>
@@ -161,11 +157,9 @@ export default function AiChatModal({ hasGeminiKey, isAdmin, onClose, onOpenSett
               <div className="mb-4 flex size-16 items-center justify-center rounded-2xl bg-accent-100 text-accent-600">
                 <KeyRound className="size-8" aria-hidden="true" />
               </div>
-              <p className="text-lg font-bold text-ink">AI 채팅이 아직 준비되지 않았어요</p>
+              <p className="text-lg font-bold text-ink">{PHRASES.aiChat.notReadyTitle}</p>
               <p className="mt-1.5 text-sm leading-relaxed text-stone-500">
-                {isAdmin
-                  ? 'Gemini API 키를 등록하면 모임 기록에 대해 물어볼 수 있어요.'
-                  : 'Gemini API 키가 설정되지 않았습니다. 관리자에게 설정을 요청해 주세요.'}
+                {isAdmin ? PHRASES.aiChat.notReadyAdmin : PHRASES.aiChat.notReadyMember}
               </p>
               {isAdmin && (
                 <button
@@ -174,7 +168,7 @@ export default function AiChatModal({ hasGeminiKey, isAdmin, onClose, onOpenSett
                   className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-accent-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-accent-600"
                 >
                   <Settings className="size-4" aria-hidden="true" />
-                  설정에서 API 키 등록하기
+                  {PHRASES.aiChat.openSettings}
                 </button>
               )}
             </div>
@@ -191,8 +185,8 @@ export default function AiChatModal({ hasGeminiKey, isAdmin, onClose, onOpenSett
                   <div className="mb-4 flex size-16 items-center justify-center rounded-2xl bg-accent-100 text-accent-600">
                     <AiIcon className="size-9" />
                   </div>
-                  <p className="text-lg font-bold text-ink">안녕하세요! 무엇이 궁금하세요?</p>
-                  <p className="mt-1.5 text-sm text-stone-500">모임 기록을 바탕으로 답해 드릴게요.</p>
+                  <p className="text-lg font-bold text-ink">{PHRASES.aiChat.greeting}</p>
+                  <p className="mt-1.5 text-sm text-stone-500">{PHRASES.aiChat.greetingDescription}</p>
                   <div className="mt-5 flex w-full max-w-md flex-col gap-2">
                     {SUGGESTIONS.map((suggestion) => (
                       <button
@@ -226,7 +220,7 @@ export default function AiChatModal({ hasGeminiKey, isAdmin, onClose, onOpenSett
                       <div
                         className="flex items-center gap-1.5 rounded-2xl rounded-bl-md border border-stone-200/80 bg-white px-4 py-3.5 shadow-sm"
                         role="status"
-                        aria-label="답변을 작성하는 중"
+                        aria-label={PHRASES.aiChat.typing}
                       >
                         {[0, 150, 300].map((delay) => (
                           <span
@@ -255,15 +249,15 @@ export default function AiChatModal({ hasGeminiKey, isAdmin, onClose, onOpenSett
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={handleKeyDown}
-                  placeholder="모임 기록에 대해 물어보세요"
-                  aria-label="질문 입력"
+                  placeholder={PHRASES.aiChat.inputPlaceholder}
+                  aria-label={PHRASES.aiChat.inputLabel}
                   className="max-h-32 w-full min-w-0 flex-1 resize-none rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-base leading-snug text-ink outline-none transition placeholder:text-stone-400 focus:border-accent-400 focus:ring-4 focus:ring-accent-100"
                 />
                 <button
                   type="submit"
                   disabled={loading || draft.trim() === ''}
                   className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-accent-500 text-white shadow-sm transition hover:bg-accent-600 disabled:opacity-60"
-                  aria-label="전송"
+                  aria-label={PHRASES.aiChat.send}
                 >
                   <Send className="size-5" aria-hidden="true" />
                 </button>

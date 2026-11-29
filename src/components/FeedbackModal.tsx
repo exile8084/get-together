@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Bot, CircleAlert, LoaderCircle, RefreshCw, Send, Trash2, X } from 'lucide-react';
 import { ApiError, createFeedback, deleteFeedback, getFeedbacks, updateFeedbackStatus } from '../api';
+import { PHRASES } from '../phrases';
 import type { Feedback, FeedbackStatus, Me } from '../types';
 
 interface FeedbackModalProps {
@@ -18,11 +19,11 @@ const MAX_CONTENT_LEN = 2000;
 const POLL_INTERVAL_MS = 5000;
 
 const STATUS_BADGES: Record<FeedbackStatus, { label: string; className: string }> = {
-  open: { label: '접수됨', className: 'bg-orange-100 text-orange-700' },
-  in_progress: { label: '처리 중', className: 'bg-blue-100 text-blue-700' },
-  done: { label: '반영 완료', className: 'bg-emerald-100 text-emerald-700' },
-  needs_review: { label: '검토 필요', className: 'bg-purple-100 text-purple-700' },
-  rejected: { label: '보류', className: 'bg-stone-200 text-stone-600' },
+  open: { label: PHRASES.feedback.status.open, className: 'bg-orange-100 text-orange-700' },
+  in_progress: { label: PHRASES.feedback.status.in_progress, className: 'bg-blue-100 text-blue-700' },
+  done: { label: PHRASES.feedback.status.done, className: 'bg-emerald-100 text-emerald-700' },
+  needs_review: { label: PHRASES.feedback.status.needs_review, className: 'bg-purple-100 text-purple-700' },
+  rejected: { label: PHRASES.feedback.status.rejected, className: 'bg-stone-200 text-stone-600' },
 };
 
 // 관리자가 직접 지정할 수 있는 상태 ('처리 중'은 자동 처리 전용)
@@ -69,7 +70,7 @@ export default function FeedbackModal({
       setFeedbacks(await getFeedbacks());
     } catch (err) {
       if (isAuthError(err)) onError(err);
-      else setListError(err instanceof Error ? err.message : '개선 요청 목록을 불러오지 못했습니다.');
+      else setListError(err instanceof Error ? err.message : PHRASES.feedback.loadFailed);
     } finally {
       setLoading(false);
     }
@@ -126,7 +127,7 @@ export default function FeedbackModal({
   function requestClose() {
     if (saving) return;
     const dirty = title.trim() !== '' || content.trim() !== '';
-    if (dirty && !window.confirm('작성 중인 내용이 저장되지 않습니다. 닫을까요?')) return;
+    if (dirty && !window.confirm(PHRASES.common.unsavedConfirm)) return;
     onClose();
   }
 
@@ -144,7 +145,7 @@ export default function FeedbackModal({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving || loading) return;
-    if (content.trim() === '') return setFormError('내용을 입력해 주세요.');
+    if (content.trim() === '') return setFormError(PHRASES.feedback.contentRequired);
     setSaving(true);
     setFormError('');
     try {
@@ -154,10 +155,10 @@ export default function FeedbackModal({
       setFeedbacks((prev) => [created, ...prev.filter((f) => f.id !== created.id)]);
       setTitle('');
       setContent('');
-      onToast('개선 요청을 등록했습니다.');
+      onToast(PHRASES.feedback.created);
     } catch (err) {
       if (isAuthError(err)) onError(err);
-      else setFormError(err instanceof Error ? err.message : '개선 요청 등록에 실패했습니다.');
+      else setFormError(err instanceof Error ? err.message : PHRASES.feedback.createFailed);
     } finally {
       setSaving(false);
     }
@@ -165,14 +166,13 @@ export default function FeedbackModal({
 
   async function handleDelete(feedback: Feedback) {
     if (deletingId !== null) return;
-    const target = feedback.title ? `'${feedback.title}' 요청을` : '이 요청을';
-    if (!window.confirm(`${target} 삭제할까요?`)) return;
+    if (!window.confirm(PHRASES.feedback.deleteConfirm(feedback.title))) return;
     setDeletingId(feedback.id);
     try {
       await deleteFeedback(feedback.id);
       mutationVersionRef.current += 1;
       setFeedbacks((prev) => prev.filter((f) => f.id !== feedback.id));
-      onToast('개선 요청을 삭제했습니다.');
+      onToast(PHRASES.feedback.deleted);
     } catch (err) {
       onError(err);
       // 이미 삭제된 요청이면 목록을 다시 불러온다
@@ -189,7 +189,7 @@ export default function FeedbackModal({
       const updated = await updateFeedbackStatus(feedback.id, status);
       mutationVersionRef.current += 1;
       setFeedbacks((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
-      onToast(`요청 상태를 '${STATUS_BADGES[status].label}'로 변경했습니다.`);
+      onToast(PHRASES.feedback.statusChanged(STATUS_BADGES[status].label));
     } catch (err) {
       onError(err);
       // 이미 삭제된 요청이면 목록을 다시 불러온다
@@ -212,14 +212,14 @@ export default function FeedbackModal({
       <div className="animate-sheet-in flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-paper shadow-xl sm:rounded-3xl">
         <div className="flex items-center justify-between gap-3 border-b border-stone-200 bg-white px-4 py-3.5 sm:px-6">
           <h2 id="feedback-title" className="text-lg font-bold text-ink">
-            개선 요청
+            {PHRASES.feedback.title}
           </h2>
           <button
             type="button"
             onClick={requestClose}
             disabled={saving}
             className="-mr-1 flex size-9 shrink-0 items-center justify-center rounded-full text-stone-500 transition hover:bg-stone-100 disabled:opacity-40"
-            aria-label="닫기"
+            aria-label={PHRASES.common.close}
           >
             <X className="size-5" />
           </button>
@@ -227,15 +227,14 @@ export default function FeedbackModal({
 
         <div className="scrollbar-thin flex-1 space-y-4 overflow-x-hidden overflow-y-auto px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-5">
           <p className="rounded-2xl border border-accent-200 bg-accent-50 p-3.5 text-sm leading-relaxed text-accent-700">
-            원하는 기능이나 개선점을 자유롭게 적어주세요. 기능 추가·개선은 AI가 곧바로 확인해 자동으로 반영하며,
-            개인정보·보안 변경이나 기능 삭제는 관리자 검토 후 진행됩니다.
+            {PHRASES.feedback.intro}
           </p>
 
           <section className={cardClass}>
             <form onSubmit={handleSubmit} noValidate className="space-y-3">
               <div>
                 <label htmlFor="fb-title" className={labelClass}>
-                  제목
+                  {PHRASES.feedback.titleLabel}
                 </label>
                 <input
                   id="fb-title"
@@ -243,14 +242,14 @@ export default function FeedbackModal({
                   maxLength={MAX_TITLE_LEN}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="예: 모임 목록을 월별로 보고 싶어요"
+                  placeholder={PHRASES.feedback.titlePlaceholder}
                   className={inputClass}
                   disabled={saving}
                 />
               </div>
               <div>
                 <label htmlFor="fb-content" className={labelClass}>
-                  내용 <span className="text-accent-500">*</span>
+                  {PHRASES.feedback.contentLabel} <span className="text-accent-500">{PHRASES.common.required}</span>
                 </label>
                 <textarea
                   id="fb-content"
@@ -259,7 +258,7 @@ export default function FeedbackModal({
                   maxLength={MAX_CONTENT_LEN}
                   value={content}
                   onChange={(e) => setContent(e.target.value)}
-                  placeholder="어떤 점이 불편한지, 어떻게 바뀌면 좋을지 적어주세요."
+                  placeholder={PHRASES.feedback.contentPlaceholder}
                   className={`${inputClass} resize-y leading-relaxed`}
                   disabled={saving}
                 />
@@ -283,25 +282,25 @@ export default function FeedbackModal({
                   ) : (
                     <Send className="size-4" aria-hidden="true" />
                   )}
-                  등록
+                  {PHRASES.feedback.submit}
                 </button>
               </div>
             </form>
           </section>
 
-          <section aria-label="개선 요청 목록">
+          <section aria-label={PHRASES.feedback.listLabel}>
             <h3 className="mb-2.5 flex items-center gap-2 text-sm font-bold text-stone-500">
-              요청 목록
+              {PHRASES.feedback.listTitle}
               <span className="h-px flex-1 bg-stone-200" aria-hidden="true" />
               {!loading && !listError && (
-                <span className="text-xs font-medium text-stone-400">{feedbacks.length}개</span>
+                <span className="text-xs font-medium text-stone-400">{PHRASES.common.countItems(feedbacks.length)}</span>
               )}
             </h3>
 
             {loading ? (
               <div className="flex flex-col items-center justify-center gap-2 py-10 text-stone-500">
                 <LoaderCircle className="size-6 animate-spin text-accent-500" aria-hidden="true" />
-                <p className="text-sm">불러오는 중...</p>
+                <p className="text-sm">{PHRASES.common.loading}</p>
               </div>
             ) : listError ? (
               <div className="flex flex-col items-center justify-center gap-3 py-8 text-center">
@@ -313,11 +312,11 @@ export default function FeedbackModal({
                   className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-100"
                 >
                   <RefreshCw className="size-4" aria-hidden="true" />
-                  다시 불러오기
+                  {PHRASES.common.reload}
                 </button>
               </div>
             ) : feedbacks.length === 0 ? (
-              <p className="py-8 text-center text-sm text-stone-500">아직 등록된 요청이 없어요.</p>
+              <p className="py-8 text-center text-sm text-stone-500">{PHRASES.feedback.empty}</p>
             ) : (
               <ul className="space-y-2.5">
                 {feedbacks.map((feedback) => (
@@ -364,7 +363,7 @@ function FeedbackItem({
   onStatusChange,
 }: FeedbackItemProps) {
   const badge = STATUS_BADGES[feedback.status];
-  const actionTarget = feedback.title || '이 요청';
+  const actionTarget = feedback.title || PHRASES.feedback.defaultTarget;
   return (
     <li className={cardClass}>
       <div className="flex min-w-0 items-start gap-2">
@@ -374,7 +373,7 @@ function FeedbackItem({
           {feedback.status === 'in_progress' && <LoaderCircle className="size-3 animate-spin" aria-hidden="true" />}
           {badge.label}
         </span>
-        <h4 className="min-w-0 flex-1 font-semibold break-words text-ink">{feedback.title || '제목 생성 중...'}</h4>
+        <h4 className="min-w-0 flex-1 font-semibold break-words text-ink">{feedback.title || PHRASES.feedback.titleGenerating}</h4>
       </div>
       <p className="mt-2 text-sm leading-relaxed break-words whitespace-pre-wrap text-stone-700">{feedback.content}</p>
 
@@ -383,7 +382,7 @@ function FeedbackItem({
           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <p className="flex items-center gap-1.5 text-xs font-semibold text-stone-600">
               <Bot className="size-3.5 shrink-0 text-accent-500" aria-hidden="true" />
-              AI 처리 결과
+              {PHRASES.feedback.aiResult}
             </p>
             {feedback.commitSha && (
               <code className="rounded bg-stone-200/70 px-1.5 py-0.5 text-[11px] text-stone-600">
@@ -407,14 +406,14 @@ function FeedbackItem({
             onClick={onDelete}
             disabled={disabled}
             className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 disabled:opacity-60"
-            aria-label={`${actionTarget} 삭제`}
+            aria-label={PHRASES.common.deleteLabel(actionTarget)}
           >
             {deleting ? (
               <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
             ) : (
               <Trash2 className="size-3.5" aria-hidden="true" />
             )}
-            삭제
+            {PHRASES.common.delete}
           </button>
         )}
       </div>
@@ -423,9 +422,9 @@ function FeedbackItem({
         <div
           className="mt-3 flex min-w-0 flex-wrap items-center gap-1.5 border-t border-stone-100 pt-3"
           role="group"
-          aria-label={`${actionTarget} 상태 변경`}
+          aria-label={PHRASES.feedback.statusChangeLabel(actionTarget)}
         >
-          <span className="mr-0.5 text-xs font-semibold text-stone-500">상태 변경</span>
+          <span className="mr-0.5 text-xs font-semibold text-stone-500">{PHRASES.feedback.statusChange}</span>
           {ADMIN_STATUSES.map((status) => {
             const active = feedback.status === status;
             return (

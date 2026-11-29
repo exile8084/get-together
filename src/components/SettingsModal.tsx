@@ -27,6 +27,7 @@ import {
   updateMyProfile,
   uploadMyAvatar,
 } from '../api';
+import { PHRASES } from '../phrases';
 import type { Me, Member } from '../types';
 import AiIcon from './AiIcon';
 
@@ -95,13 +96,13 @@ export default function SettingsModal({
         <div className="border-b border-stone-200 bg-white px-4 pt-3.5 sm:px-6">
           <div className="flex items-center justify-between gap-3">
             <h2 id="settings-title" className="text-lg font-bold text-ink">
-              설정
+              {PHRASES.settings.title}
             </h2>
             <button
               type="button"
               onClick={onClose}
               className="-mr-1 flex size-9 items-center justify-center rounded-full text-stone-500 transition hover:bg-stone-100"
-              aria-label="닫기"
+              aria-label={PHRASES.common.close}
             >
               <X className="size-5" />
             </button>
@@ -110,8 +111,8 @@ export default function SettingsModal({
             <div className="mt-2 flex gap-1" role="tablist">
               {(
                 [
-                  ['account', '내 계정'],
-                  ['admin', '관리자 설정'],
+                  ['account', PHRASES.settings.tabAccount],
+                  ['admin', PHRASES.settings.tabAdmin],
                 ] as const
               ).map(([key, label]) => (
                 <button
@@ -192,20 +193,20 @@ function AccountSection({
     event.preventDefault();
     if (saving) return;
     setError('');
-    if (current === '') return setError('현재 비밀번호를 입력해 주세요.');
-    if (Array.from(next).length < 4) return setError('새 비밀번호는 4자 이상이어야 합니다.');
-    if (next !== confirm) return setError('새 비밀번호와 확인이 일치하지 않습니다.');
-    if (next === current) return setError('현재 비밀번호와 다른 비밀번호를 입력해 주세요.');
+    if (current === '') return setError(PHRASES.settings.currentPasswordRequired);
+    if (Array.from(next).length < 4) return setError(PHRASES.settings.newPasswordTooShort);
+    if (next !== confirm) return setError(PHRASES.settings.passwordMismatch);
+    if (next === current) return setError(PHRASES.settings.passwordSameAsCurrent);
     setSaving(true);
     try {
       await changeMyPassword(current, next);
       setCurrent('');
       setNext('');
       setConfirm('');
-      onToast('비밀번호를 변경했습니다.');
+      onToast(PHRASES.settings.passwordChanged);
     } catch (err) {
       if (isAuthError(err)) onError(err);
-      else setError(errorMessage(err, '비밀번호 변경에 실패했습니다.'));
+      else setError(errorMessage(err, PHRASES.settings.passwordChangeFailed));
     } finally {
       setSaving(false);
     }
@@ -219,12 +220,12 @@ function AccountSection({
             <UserRound className="size-5" aria-hidden="true" />
           </div>
           <div className="min-w-0">
-            <p className="text-xs text-stone-500">로그인한 멤버</p>
+            <p className="text-xs text-stone-500">{PHRASES.settings.loggedInMember}</p>
             <p className="flex items-center gap-1.5 font-bold text-ink">
               <span className="truncate">{me.name}</span>
               {me.isAdmin && (
                 <span className="shrink-0 rounded-full bg-accent-50 px-2 py-0.5 text-[11px] font-semibold text-accent-600">
-                  관리자
+                  {PHRASES.common.admin}
                 </span>
               )}
             </p>
@@ -237,7 +238,7 @@ function AccountSection({
       <section className={cardClass}>
         <h3 className="mb-3 flex items-center gap-1.5 font-semibold text-ink">
           <KeyRound className="size-4 text-accent-500" aria-hidden="true" />
-          비밀번호 변경
+          {PHRASES.settings.passwordTitle}
         </h3>
         <form onSubmit={handleSubmit} noValidate className="space-y-2.5">
           <input
@@ -245,8 +246,8 @@ function AccountSection({
             value={current}
             onChange={(e) => setCurrent(e.target.value)}
             autoComplete="current-password"
-            placeholder="현재 비밀번호"
-            aria-label="현재 비밀번호"
+            placeholder={PHRASES.settings.currentPassword}
+            aria-label={PHRASES.settings.currentPassword}
             className={inputClass}
             disabled={saving}
           />
@@ -255,8 +256,8 @@ function AccountSection({
             value={next}
             onChange={(e) => setNext(e.target.value)}
             autoComplete="new-password"
-            placeholder="새 비밀번호 (4자 이상)"
-            aria-label="새 비밀번호"
+            placeholder={PHRASES.settings.newPasswordPlaceholder}
+            aria-label={PHRASES.settings.newPassword}
             className={inputClass}
             disabled={saving}
           />
@@ -265,8 +266,8 @@ function AccountSection({
             value={confirm}
             onChange={(e) => setConfirm(e.target.value)}
             autoComplete="new-password"
-            placeholder="새 비밀번호 확인"
-            aria-label="새 비밀번호 확인"
+            placeholder={PHRASES.settings.confirmPassword}
+            aria-label={PHRASES.settings.confirmPassword}
             className={inputClass}
             disabled={saving}
           />
@@ -276,12 +277,12 @@ function AccountSection({
             </p>
           )}
           <p className="text-xs leading-relaxed text-stone-400">
-            비밀번호는 로그인 시 멤버를 구분하는 용도로 쓰이므로 다른 멤버와 겹치지 않아야 합니다.
+            {PHRASES.settings.passwordHint}
           </p>
           <div className="flex justify-end">
             <button type="submit" disabled={saving} className={primaryButton}>
               {saving && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}
-              변경하기
+              {PHRASES.settings.changePassword}
             </button>
           </div>
         </form>
@@ -319,17 +320,17 @@ function ProfileSection({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || !changed) return;
-    if (Array.from(nickname.trim()).length > 30) return setError('닉네임은 30자 이하로 입력해 주세요.');
+    if (Array.from(nickname.trim()).length > 30) return setError(PHRASES.settings.nicknameTooLong);
     setSaving(true);
     setError('');
     try {
       const saved = await updateMyProfile(nickname.trim(), birthday);
       setNickname(saved.nickname);
       setBirthday(saved.birthday);
-      onToast('프로필을 저장했습니다.');
+      onToast(PHRASES.settings.profileSaved);
       await onMembersChanged();
     } catch (err) {
-      handleFailure(err, '프로필 저장에 실패했습니다.');
+      handleFailure(err, PHRASES.settings.profileSaveFailed);
     } finally {
       setSaving(false);
     }
@@ -339,30 +340,30 @@ function ProfileSection({
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file || busy) return;
-    if (file.type !== '' && !file.type.startsWith('image/')) return setError('이미지 파일만 선택할 수 있습니다.');
+    if (file.type !== '' && !file.type.startsWith('image/')) return setError(PHRASES.settings.imageOnly);
     setPhotoBusy(true);
     setError('');
     try {
       await uploadMyAvatar(file);
-      onToast('프로필 사진을 변경했습니다.');
+      onToast(PHRASES.settings.photoChanged);
       await onMembersChanged();
     } catch (err) {
-      handleFailure(err, '프로필 사진 변경에 실패했습니다.');
+      handleFailure(err, PHRASES.settings.photoChangeFailed);
     } finally {
       setPhotoBusy(false);
     }
   }
 
   async function handleRemovePhoto() {
-    if (busy || !window.confirm('프로필 사진을 삭제할까요?')) return;
+    if (busy || !window.confirm(PHRASES.settings.deletePhotoConfirm)) return;
     setPhotoBusy(true);
     setError('');
     try {
       await deleteMyAvatar();
-      onToast('프로필 사진을 삭제했습니다.');
+      onToast(PHRASES.settings.photoDeleted);
       await onMembersChanged();
     } catch (err) {
-      handleFailure(err, '프로필 사진 삭제에 실패했습니다.');
+      handleFailure(err, PHRASES.settings.photoDeleteFailed);
     } finally {
       setPhotoBusy(false);
     }
@@ -372,13 +373,13 @@ function ProfileSection({
     <section className={cardClass}>
       <h3 className="mb-3 flex items-center gap-1.5 font-semibold text-ink">
         <UserRound className="size-4 text-accent-500" aria-hidden="true" />
-        내 프로필
+        {PHRASES.settings.profileTitle}
       </h3>
 
       <div className="flex min-w-0 items-center gap-4">
         <div className="relative flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-full bg-accent-100 text-accent-600 ring-1 ring-stone-200">
           {me.avatarId ? (
-            <img src={getAvatarUrl(me.avatarId)} alt="내 프로필 사진" className="size-20 rounded-full object-cover" />
+            <img src={getAvatarUrl(me.avatarId)} alt={PHRASES.settings.profilePhotoAlt} className="size-20 rounded-full object-cover" />
           ) : (
             <UserRound className="size-9" aria-hidden="true" />
           )}
@@ -396,7 +397,7 @@ function ProfileSection({
             className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-600 transition hover:bg-stone-100 disabled:opacity-60"
           >
             <Camera className="size-3.5" aria-hidden="true" />
-            사진 변경
+            {PHRASES.settings.changePhoto}
           </button>
           {me.avatarId && (
             <button
@@ -406,10 +407,10 @@ function ProfileSection({
               className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 disabled:opacity-60"
             >
               <Trash2 className="size-3.5" aria-hidden="true" />
-              사진 삭제
+              {PHRASES.settings.deletePhoto}
             </button>
           )}
-          <p className="w-full text-xs leading-relaxed text-stone-400">사진은 가운데를 정사각형으로 잘라 저장해요.</p>
+          <p className="w-full text-xs leading-relaxed text-stone-400">{PHRASES.settings.photoHint}</p>
         </div>
         <input
           ref={fileRef}
@@ -417,14 +418,14 @@ function ProfileSection({
           accept="image/*"
           className="hidden"
           onChange={(e) => void handleFileChange(e)}
-          aria-label="프로필 사진 선택"
+          aria-label={PHRASES.settings.selectProfilePhoto}
         />
       </div>
 
       <form onSubmit={handleSubmit} noValidate className="mt-4 space-y-3">
         <div>
           <label htmlFor="profile-nickname" className="mb-1.5 block text-sm font-semibold text-stone-700">
-            닉네임
+            {PHRASES.settings.nicknameLabel}
           </label>
           <input
             id="profile-nickname"
@@ -432,14 +433,14 @@ function ProfileSection({
             value={nickname}
             maxLength={30}
             onChange={(e) => setNickname(e.target.value)}
-            placeholder="별명이나 애칭 (선택)"
+            placeholder={PHRASES.settings.nicknamePlaceholder}
             className={inputClass}
             disabled={busy}
           />
         </div>
         <div>
           <label htmlFor="profile-birthday" className="mb-1.5 block text-sm font-semibold text-stone-700">
-            생일
+            {PHRASES.settings.birthdayLabel}
           </label>
           <div className="flex min-w-0 gap-2">
             <input
@@ -459,7 +460,7 @@ function ProfileSection({
                 disabled={busy}
                 className="shrink-0 rounded-xl border border-stone-300 bg-white px-3 text-sm font-semibold text-stone-600 transition hover:bg-stone-100 disabled:opacity-60"
               >
-                지우기
+                {PHRASES.common.clear}
               </button>
             )}
           </div>
@@ -472,7 +473,7 @@ function ProfileSection({
         <div className="flex justify-end">
           <button type="submit" disabled={busy || !changed} className={primaryButton}>
             {saving ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : <Save className="size-4" aria-hidden="true" />}
-            저장
+            {PHRASES.common.save}
           </button>
         </div>
       </form>
@@ -489,8 +490,9 @@ function AdminNotice() {
     <div className="flex gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-sm leading-relaxed text-amber-800">
       <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
       <p className="min-w-0">
-        처음 설치 시 기본 관리자 비밀번호는 <code className="rounded bg-amber-100 px-1 font-semibold">admin1234</code>
-        입니다. 아직 바꾸지 않았다면 <strong>내 계정</strong> 탭에서 꼭 변경해 주세요.
+        {PHRASES.admin.notice.before}{' '}
+        <code className="rounded bg-amber-100 px-1 font-semibold">{PHRASES.admin.notice.defaultPassword}</code>
+        {PHRASES.admin.notice.middle} <strong>{PHRASES.settings.tabAccount}</strong> {PHRASES.admin.notice.after}
       </p>
     </div>
   );
@@ -510,17 +512,17 @@ function AppTitleSection({
     event.preventDefault();
     if (saving) return;
     const title = value.trim();
-    if (title === '') return setError('앱 제목을 입력해 주세요.');
+    if (title === '') return setError(PHRASES.admin.appTitleRequired);
     setSaving(true);
     setError('');
     try {
       const saved = await updateAppTitle(title);
       setValue(saved);
       onAppTitleChange(saved);
-      onToast('앱 제목을 변경했습니다.');
+      onToast(PHRASES.admin.appTitleChanged);
     } catch (err) {
       if (isAuthError(err)) onError(err);
-      else setError(errorMessage(err, '앱 제목 변경에 실패했습니다.'));
+      else setError(errorMessage(err, PHRASES.admin.appTitleChangeFailed));
     } finally {
       setSaving(false);
     }
@@ -528,21 +530,21 @@ function AppTitleSection({
 
   return (
     <section className={cardClass}>
-      <h3 className="mb-3 font-semibold text-ink">앱 제목</h3>
+      <h3 className="mb-3 font-semibold text-ink">{PHRASES.admin.appTitleLabel}</h3>
       <form onSubmit={handleSubmit} noValidate className="flex min-w-0 gap-2">
         <input
           type="text"
           value={value}
           maxLength={30}
           onChange={(e) => setValue(e.target.value)}
-          placeholder="예: 우리들의 모임"
-          aria-label="앱 제목"
+          placeholder={PHRASES.admin.appTitlePlaceholder}
+          aria-label={PHRASES.admin.appTitleLabel}
           className={inputClass}
           disabled={saving}
         />
         <button type="submit" disabled={saving || value.trim() === appTitle} className={`${primaryButton} shrink-0`}>
           {saving ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : <Save className="size-4" aria-hidden="true" />}
-          저장
+          {PHRASES.common.save}
         </button>
       </form>
       {error && (
@@ -583,14 +585,14 @@ function GeminiKeySection({
     event.preventDefault();
     if (saving) return;
     const key = apiKey.trim();
-    if (key === '') return setError('API 키를 입력해 주세요.');
-    void save(key, 'Gemini API 키를 저장했습니다.', 'API 키 저장에 실패했습니다.');
+    if (key === '') return setError(PHRASES.admin.geminiKeyRequired);
+    void save(key, PHRASES.admin.geminiKeySaved, PHRASES.admin.geminiKeySaveFailed);
   }
 
   function handleRemove() {
     if (saving) return;
-    if (!window.confirm('Gemini 연동을 해제할까요?\n저장된 API 키가 삭제되고 AI 채팅을 사용할 수 없게 됩니다.')) return;
-    void save('', 'Gemini 연동을 해제했습니다.', '연동 해제에 실패했습니다.');
+    if (!window.confirm(PHRASES.admin.geminiRemoveConfirm)) return;
+    void save('', PHRASES.admin.geminiRemoved, PHRASES.admin.geminiRemoveFailed);
   }
 
   return (
@@ -598,18 +600,18 @@ function GeminiKeySection({
       <div className="mb-1 flex items-center justify-between gap-2">
         <h3 className="flex min-w-0 items-center gap-1.5 font-semibold text-ink">
           <AiIcon className="size-4 shrink-0 text-accent-500" />
-          Gemini AI 채팅
+          {PHRASES.admin.geminiTitle}
         </h3>
         <span
           className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
             hasGeminiKey ? 'bg-emerald-100 text-emerald-700' : 'bg-stone-200 text-stone-600'
           }`}
         >
-          {hasGeminiKey ? '연동됨' : '미설정'}
+          {hasGeminiKey ? PHRASES.admin.geminiConnected : PHRASES.admin.geminiNotSet}
         </span>
       </div>
       <p className="mb-3 text-xs leading-relaxed text-stone-400">
-        저장한 API 키는 다시 표시되지 않습니다. AI 채팅을 사용하면 질문과 모임 기록이 Google Gemini API로 전송됩니다.
+        {PHRASES.admin.geminiNotice}
       </p>
       <form onSubmit={handleSubmit} noValidate className="flex min-w-0 gap-2">
         <input
@@ -618,14 +620,14 @@ function GeminiKeySection({
           maxLength={200}
           onChange={(e) => setApiKey(e.target.value)}
           autoComplete="new-password"
-          placeholder="AIza..."
-          aria-label="Gemini API 키"
+          placeholder={PHRASES.admin.geminiKeyPlaceholder}
+          aria-label={PHRASES.admin.geminiKeyLabel}
           className={inputClass}
           disabled={saving}
         />
         <button type="submit" disabled={saving || apiKey.trim() === ''} className={`${primaryButton} shrink-0`}>
           {saving ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : <Save className="size-4" aria-hidden="true" />}
-          저장
+          {PHRASES.common.save}
         </button>
       </form>
       {error && (
@@ -642,7 +644,7 @@ function GeminiKeySection({
             className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 disabled:opacity-60"
           >
             <Trash2 className="size-3.5" aria-hidden="true" />
-            연동 해제
+            {PHRASES.admin.geminiRemove}
           </button>
         </div>
       )}
@@ -662,12 +664,12 @@ function MemberListSection({
     <section className={cardClass}>
       <h3 className="mb-1 flex items-center gap-1.5 font-semibold text-ink">
         <Users className="size-4 text-accent-500" aria-hidden="true" />
-        멤버 관리
+        {PHRASES.admin.membersTitle}
         <span className="text-xs font-normal text-stone-400">
-          활성 {activeCount}명 / 전체 {members.length}명
+          {PHRASES.admin.memberCounts(activeCount, members.length)}
         </span>
       </h3>
-      <p className="mb-3 text-xs text-stone-400">이름·권한·활성 상태를 바꾼 뒤 저장을 눌러 주세요.</p>
+      <p className="mb-3 text-xs text-stone-400">{PHRASES.admin.membersHint}</p>
       <ul className="space-y-2.5">
         {members.map((member) => (
           <MemberRow
@@ -718,46 +720,41 @@ function MemberRow({
 
   function handleSave() {
     const trimmed = name.trim();
-    if (trimmed === '') return setError('이름을 입력해 주세요.');
-    if (isMe && !isActive && !window.confirm('본인 계정을 비활성화하면 즉시 로그아웃됩니다. 계속할까요?')) return;
-    if (isMe && !isAdmin && !window.confirm('본인의 관리자 권한을 해제하면 관리자 설정을 더 이상 사용할 수 없습니다. 계속할까요?')) return;
+    if (trimmed === '') return setError(PHRASES.admin.nameRequired);
+    if (isMe && !isActive && !window.confirm(PHRASES.admin.deactivateSelfConfirm)) return;
+    if (isMe && !isAdmin && !window.confirm(PHRASES.admin.revokeSelfAdminConfirm)) return;
     void run(
       async () => {
         await updateMember({ id: member.id, name: trimmed, isAdmin, isActive });
       },
-      `'${trimmed}' 멤버 정보를 저장했습니다.`,
-      '멤버 정보 저장에 실패했습니다.',
+      PHRASES.admin.memberSaved(trimmed),
+      PHRASES.admin.memberSaveFailed,
     );
   }
 
   function handleReset(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (Array.from(resetPassword).length < 4) return setError('새 비밀번호는 4자 이상이어야 합니다.');
-    if (!window.confirm(`'${member.name}' 멤버의 비밀번호를 초기화할까요?\n기존 로그인 세션은 모두 해제됩니다.`)) return;
+    if (Array.from(resetPassword).length < 4) return setError(PHRASES.admin.newPasswordTooShort);
+    if (!window.confirm(PHRASES.admin.resetConfirm(member.name))) return;
     void run(
       async () => {
         await updateMember({ id: member.id, password: resetPassword });
         setResetPassword('');
         setResetOpen(false);
       },
-      `'${member.name}' 멤버의 비밀번호를 초기화했습니다.`,
-      '비밀번호 초기화에 실패했습니다.',
+      PHRASES.admin.resetDone(member.name),
+      PHRASES.admin.resetFailed,
     );
   }
 
   function handleDelete() {
-    if (
-      !window.confirm(
-        `'${member.name}' 멤버를 삭제할까요?\n기존 모임 기록의 참석자 이름은 그대로 유지됩니다.`,
-      )
-    )
-      return;
+    if (!window.confirm(PHRASES.admin.deleteConfirm(member.name))) return;
     void run(
       async () => {
         await deleteMember(member.id);
       },
-      `'${member.name}' 멤버를 삭제했습니다.`,
-      '멤버 삭제에 실패했습니다.',
+      PHRASES.admin.deleted(member.name),
+      PHRASES.admin.deleteFailed,
     );
   }
 
@@ -774,12 +771,12 @@ function MemberRow({
           value={name}
           maxLength={30}
           onChange={(e) => setName(e.target.value)}
-          aria-label="멤버 이름"
+          aria-label={PHRASES.admin.memberNameLabel}
           disabled={busy}
           className="min-w-0 flex-1 basis-32 rounded-lg border border-stone-300 bg-white px-3 py-2 text-base text-ink outline-none focus:border-accent-400 focus:ring-4 focus:ring-accent-100"
         />
         {isMe && (
-          <span className="shrink-0 rounded-full bg-ink px-2 py-0.5 text-[11px] font-semibold text-white">나</span>
+          <span className="shrink-0 rounded-full bg-ink px-2 py-0.5 text-[11px] font-semibold text-white">{PHRASES.common.me}</span>
         )}
       </div>
 
@@ -792,7 +789,7 @@ function MemberRow({
           className={toggleClass(isAdmin)}
         >
           {isAdmin ? <Shield className="size-3.5" aria-hidden="true" /> : <ShieldAlert className="size-3.5" aria-hidden="true" />}
-          {isAdmin ? '관리자' : '일반 멤버'}
+          {isAdmin ? PHRASES.admin.roleAdmin : PHRASES.admin.roleMember}
         </button>
         <button
           type="button"
@@ -801,7 +798,7 @@ function MemberRow({
           aria-pressed={isActive}
           className={toggleClass(isActive)}
         >
-          {isActive ? '활성' : '비활성'}
+          {isActive ? PHRASES.admin.active : PHRASES.admin.inactive}
         </button>
 
         <div className="ml-auto flex flex-wrap gap-1.5">
@@ -813,7 +810,7 @@ function MemberRow({
               className="inline-flex items-center gap-1 rounded-lg bg-accent-500 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-accent-600 disabled:opacity-60"
             >
               {busy ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" /> : <Save className="size-3.5" aria-hidden="true" />}
-              저장
+              {PHRASES.common.save}
             </button>
           )}
           <button
@@ -826,7 +823,7 @@ function MemberRow({
             className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-600 transition hover:bg-stone-100 disabled:opacity-60"
           >
             <KeyRound className="size-3.5" aria-hidden="true" />
-            비밀번호 초기화
+            {PHRASES.admin.resetPassword}
           </button>
           {!isMe && (
             <button
@@ -834,10 +831,10 @@ function MemberRow({
               onClick={handleDelete}
               disabled={busy}
               className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 disabled:opacity-60"
-              aria-label={`${member.name} 삭제`}
+              aria-label={PHRASES.common.deleteLabel(member.name)}
             >
               <Trash2 className="size-3.5" aria-hidden="true" />
-              삭제
+              {PHRASES.common.delete}
             </button>
           )}
         </div>
@@ -850,8 +847,8 @@ function MemberRow({
             value={resetPassword}
             onChange={(e) => setResetPassword(e.target.value)}
             autoComplete="off"
-            placeholder="새 비밀번호 (4자 이상)"
-            aria-label="새 비밀번호"
+            placeholder={PHRASES.admin.resetPasswordPlaceholder}
+            aria-label={PHRASES.admin.resetPasswordLabel}
             disabled={busy}
             className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-3 py-2 text-base text-ink outline-none focus:border-accent-400 focus:ring-4 focus:ring-accent-100"
           />
@@ -860,7 +857,7 @@ function MemberRow({
             disabled={busy}
             className="shrink-0 rounded-lg bg-ink px-3 py-2 text-xs font-semibold text-white transition hover:bg-stone-700 disabled:opacity-60"
           >
-            초기화
+            {PHRASES.admin.resetSubmit}
           </button>
         </form>
       )}
@@ -885,8 +882,8 @@ function AddMemberSection({ onMembersChanged, onToast, onError }: SectionCommonP
     event.preventDefault();
     if (saving) return;
     const trimmed = name.trim();
-    if (trimmed === '') return setError('이름을 입력해 주세요.');
-    if (Array.from(password).length < 4) return setError('초기 비밀번호는 4자 이상이어야 합니다.');
+    if (trimmed === '') return setError(PHRASES.admin.nameRequired);
+    if (Array.from(password).length < 4) return setError(PHRASES.admin.initialPasswordTooShort);
     setSaving(true);
     setError('');
     try {
@@ -894,11 +891,11 @@ function AddMemberSection({ onMembersChanged, onToast, onError }: SectionCommonP
       setName('');
       setPassword('');
       setIsAdmin(false);
-      onToast(`'${member.name}' 멤버를 추가했습니다.`);
+      onToast(PHRASES.admin.added(member.name));
       await onMembersChanged();
     } catch (err) {
       if (isAuthError(err)) onError(err);
-      else setError(errorMessage(err, '멤버 추가에 실패했습니다.'));
+      else setError(errorMessage(err, PHRASES.admin.addFailed));
     } finally {
       setSaving(false);
     }
@@ -908,7 +905,7 @@ function AddMemberSection({ onMembersChanged, onToast, onError }: SectionCommonP
     <section className={cardClass}>
       <h3 className="mb-3 flex items-center gap-1.5 font-semibold text-ink">
         <UserPlus className="size-4 text-accent-500" aria-hidden="true" />
-        새 멤버 추가
+        {PHRASES.admin.addTitle}
       </h3>
       <form onSubmit={handleSubmit} noValidate className="space-y-2.5">
         <input
@@ -916,8 +913,8 @@ function AddMemberSection({ onMembersChanged, onToast, onError }: SectionCommonP
           value={name}
           maxLength={30}
           onChange={(e) => setName(e.target.value)}
-          placeholder="이름"
-          aria-label="새 멤버 이름"
+          placeholder={PHRASES.admin.addNamePlaceholder}
+          aria-label={PHRASES.admin.addNameLabel}
           className={inputClass}
           disabled={saving}
         />
@@ -926,8 +923,8 @@ function AddMemberSection({ onMembersChanged, onToast, onError }: SectionCommonP
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           autoComplete="off"
-          placeholder="초기 비밀번호 (4자 이상, 다른 멤버와 중복 불가)"
-          aria-label="초기 비밀번호"
+          placeholder={PHRASES.admin.addPasswordPlaceholder}
+          aria-label={PHRASES.admin.addPasswordLabel}
           className={inputClass}
           disabled={saving}
         />
@@ -939,7 +936,7 @@ function AddMemberSection({ onMembersChanged, onToast, onError }: SectionCommonP
             disabled={saving}
             className="size-4 accent-accent-500"
           />
-          관리자 권한 부여
+          {PHRASES.admin.grantAdmin}
         </label>
         {error && (
           <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600" role="alert">
@@ -949,7 +946,7 @@ function AddMemberSection({ onMembersChanged, onToast, onError }: SectionCommonP
         <div className="flex justify-end">
           <button type="submit" disabled={saving} className={primaryButton}>
             {saving ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : <UserPlus className="size-4" aria-hidden="true" />}
-            멤버 추가
+            {PHRASES.admin.addSubmit}
           </button>
         </div>
       </form>
