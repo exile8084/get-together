@@ -8,6 +8,7 @@ const MAX_JSON_BYTES = 1048576; // 1MB
 const MAX_ORIGINAL_BYTES = 26214400; // 25MB
 const MAX_THUMB_BYTES = 2097152; // 2MB
 const MAX_UPLOAD_BODY_BYTES = 29360128; // 28MB (원본 + 썸네일 + 여유분)
+const MAX_AVATAR_BODY_BYTES = 2359296; // 2.25MB (프로필 사진 2MB + 여유분)
 const MAX_INT_ID = 2147483647;
 const DEFAULT_APP_TITLE = '우리들의 모임';
 const DEFAULT_ADMIN_NAME = '관리자';
@@ -31,6 +32,13 @@ const IMAGE_TYPES = [
 ];
 const ALLOWED_NAME_EXTS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif'];
 const FEEDBACK_STATUSES = ['open', 'in_progress', 'done', 'needs_review', 'rejected'];
+const AVATAR_TYPES = [
+    'image/jpeg' => 'jpg',
+    'image/png' => 'png',
+    'image/webp' => 'webp',
+];
+const AVATAR_ID_PATTERN = '/^[a-f0-9]{32}\.(jpg|png|webp)\z/';
+const MEMBER_FIELDS = 'id, name, password_hash, is_admin, is_active, nickname, birthday, avatar_id';
 
 // 기존 DB에 누락된 컬럼을 추가할 때 사용하는 정의 (PRIMARY KEY / UNIQUE 컬럼 제외)
 const MIGRATION_COLUMNS = [
@@ -42,6 +50,9 @@ const MIGRATION_COLUMNS = [
         'is_admin' => 'INTEGER NOT NULL DEFAULT 0',
         'is_active' => 'INTEGER NOT NULL DEFAULT 1',
         'created_at' => "TEXT NOT NULL DEFAULT ''",
+        'nickname' => "TEXT NOT NULL DEFAULT ''",
+        'birthday' => "TEXT NOT NULL DEFAULT ''",
+        'avatar_id' => "TEXT NOT NULL DEFAULT ''",
     ],
     'gatherings' => [
         'met_at' => "TEXT NOT NULL DEFAULT ''",
@@ -89,6 +100,7 @@ define('DATA_DIR', __DIR__ . '/data');
 define('UPLOAD_DIR', DATA_DIR . '/uploads');
 define('ORIGINAL_DIR', UPLOAD_DIR . '/originals');
 define('THUMB_DIR', UPLOAD_DIR . '/thumbs');
+define('AVATAR_DIR', UPLOAD_DIR . '/avatars');
 define('DB_PATH', DATA_DIR . '/get-together.db');
 define('SECRET_PATH', DATA_DIR . '/secret.php');
 define('WEBHOOK_CONFIG_PATH', DATA_DIR . '/webhook.php');
@@ -153,7 +165,7 @@ function deny_web_access($dir)
 
 function ensure_storage()
 {
-    foreach ([DATA_DIR, UPLOAD_DIR, ORIGINAL_DIR, THUMB_DIR] as $dir) {
+    foreach ([DATA_DIR, UPLOAD_DIR, ORIGINAL_DIR, THUMB_DIR, AVATAR_DIR] as $dir) {
         ensure_dir($dir);
     }
     deny_web_access(DATA_DIR);
@@ -272,14 +284,17 @@ function missing_columns(PDO $pdo)
 function init_schema(PDO $pdo)
 {
     $pdo->exec('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
-    $pdo->exec('CREATE TABLE IF NOT EXISTS members (
+    $pdo->exec("CREATE TABLE IF NOT EXISTS members (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL UNIQUE,
         password_hash TEXT NOT NULL,
         is_admin INTEGER NOT NULL DEFAULT 0,
         is_active INTEGER NOT NULL DEFAULT 1,
-        created_at TEXT NOT NULL
-    )');
+        created_at TEXT NOT NULL,
+        nickname TEXT NOT NULL DEFAULT '',
+        birthday TEXT NOT NULL DEFAULT '',
+        avatar_id TEXT NOT NULL DEFAULT ''
+    )");
     $pdo->exec("CREATE TABLE IF NOT EXISTS gatherings (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         met_at TEXT NOT NULL,
@@ -636,12 +651,15 @@ function normalize_member($row)
         'password_hash' => (string)$row['password_hash'],
         'is_admin' => (int)$row['is_admin'],
         'is_active' => (int)$row['is_active'],
+        'nickname' => isset($row['nickname']) ? (string)$row['nickname'] : '',
+        'birthday' => isset($row['birthday']) ? (string)$row['birthday'] : '',
+        'avatar_id' => isset($row['avatar_id']) ? (string)$row['avatar_id'] : '',
     ];
 }
 
 function member_by_id($id)
 {
-    return normalize_member(db_one('SELECT id, name, password_hash, is_admin, is_active FROM members WHERE id = ?', [(int)$id]));
+    return normalize_member(db_one('SELECT ' . MEMBER_FIELDS . ' FROM members WHERE id = ?', [(int)$id]));
 }
 
 function public_member($m)
@@ -651,6 +669,9 @@ function public_member($m)
         'name' => (string)$m['name'],
         'isAdmin' => (int)$m['is_admin'] === 1,
         'isActive' => (int)$m['is_active'] === 1,
+        'nickname' => (string)$m['nickname'],
+        'birthday' => (string)$m['birthday'],
+        'avatarId' => (string)$m['avatar_id'],
     ];
 }
 
@@ -727,13 +748,18 @@ function password_in_use($pw, $excludeId)
 function session_payload($me)
 {
     if ($me['is_admin'] === 1) {
-        $rows = db_all('SELECT id, name, password_hash, is_admin, is_active FROM members ORDER BY name, id');
+        $rows = db_all('SELECT ' . MEMBER_FIELDS . ' FROM members ORDER BY name, id');
     } else {
-        $rows = db_all('SELECT id, name, password_hash, is_admin, is_active FROM members WHERE is_active = 1 ORDER BY name, id');
+        $rows = db_all('SELECT ' . MEMBER_FIELDS . ' FROM members WHERE is_active = 1 ORDER BY name, id');
     }
     $members = [];
     foreach ($rows as $row) {
         $members[] = public_member(normalize_member($row));
+    }
+    $needsReviewCount = 0;
+    if ($me['is_admin'] === 1) {
+        $row = db_one("SELECT COUNT(*) AS n FROM feedbacks WHERE status = 'needs_review'");
+        $needsReviewCount = $row ? (int)$row['n'] : 0;
     }
     return [
         'ok' => true,
@@ -743,9 +769,13 @@ function session_payload($me)
             'id' => $me['id'],
             'name' => $me['name'],
             'isAdmin' => $me['is_admin'] === 1,
+            'nickname' => $me['nickname'],
+            'birthday' => $me['birthday'],
+            'avatarId' => $me['avatar_id'],
         ],
         'members' => $members,
         'hasGeminiKey' => gemini_api_key() !== '',
+        'needsReviewCount' => $needsReviewCount,
     ];
 }
 
@@ -874,6 +904,28 @@ function remove_photo_files($id, $ext)
     $thumb = thumb_path($id);
     if (is_file($thumb)) {
         @unlink($thumb);
+    }
+}
+
+function is_avatar_id($id)
+{
+    return is_string($id) && preg_match(AVATAR_ID_PATTERN, $id) === 1;
+}
+
+function avatar_path($id)
+{
+    return AVATAR_DIR . '/' . $id;
+}
+
+// 형식이 올바른 아바타 ID만 삭제해 경로 탐색을 막는다.
+function remove_avatar_file($id)
+{
+    if (!is_avatar_id($id)) {
+        return;
+    }
+    $path = avatar_path($id);
+    if (is_file($path)) {
+        @unlink($path);
     }
 }
 
@@ -1017,7 +1069,7 @@ function action_login()
     }
     $found = null;
     if (strlen($pw) <= 72) {
-        $rows = db_all('SELECT id, name, password_hash, is_admin, is_active FROM members WHERE is_active = 1 ORDER BY id');
+        $rows = db_all('SELECT ' . MEMBER_FIELDS . ' FROM members WHERE is_active = 1 ORDER BY id');
         foreach ($rows as $row) {
             if (verify_password($pw, $row['password_hash'])) {
                 $found = normalize_member($row);
@@ -1398,8 +1450,8 @@ function action_delete_member()
     if ($id === $me['id']) {
         fail(400, '본인 계정은 삭제할 수 없습니다.');
     }
-    transaction(function (PDO $pdo) use ($id) {
-        $stmt = $pdo->prepare('SELECT id, is_admin, is_active FROM members WHERE id = ?');
+    $avatarId = transaction(function (PDO $pdo) use ($id) {
+        $stmt = $pdo->prepare('SELECT id, is_admin, is_active, avatar_id FROM members WHERE id = ?');
         $stmt->execute([$id]);
         $cur = $stmt->fetch();
         if ($cur === false) {
@@ -1413,8 +1465,144 @@ function action_delete_member()
             }
         }
         $pdo->prepare('DELETE FROM members WHERE id = ?')->execute([$id]);
+        return (string)$cur['avatar_id'];
     });
+    remove_avatar_file($avatarId);
     return ['ok' => true];
+}
+
+// ---------------------------------------------------------------------------
+// 내 프로필 (닉네임 · 생일 · 프로필 사진)
+// ---------------------------------------------------------------------------
+
+function read_birthday($data)
+{
+    $v = input_value($data, 'birthday');
+    if (!is_utf8_string($v)) {
+        fail(400, '생일 형식이 올바르지 않습니다.');
+    }
+    $v = trim_text($v);
+    if ($v === '') {
+        return '';
+    }
+    if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})\z/', $v, $m)) {
+        fail(400, '생일 형식이 올바르지 않습니다.');
+    }
+    $year = (int)$m[1];
+    $month = (int)$m[2];
+    $day = (int)$m[3];
+    if ($year < 1900 || $year > 2999 || !checkdate($month, $day, $year)) {
+        fail(400, '생일 형식이 올바르지 않습니다.');
+    }
+    return $v;
+}
+
+function action_update_my_profile()
+{
+    $me = require_member();
+    $data = json_body();
+    // 생략한 항목은 기존 값을 유지한다.
+    $nickname = has_input($data, 'nickname') ? read_text($data, 'nickname', '닉네임', 0, 30) : $me['nickname'];
+    $birthday = has_input($data, 'birthday') ? read_birthday($data) : $me['birthday'];
+    transaction(function (PDO $pdo) use ($me, $nickname, $birthday) {
+        $pdo->prepare('UPDATE members SET nickname = ?, birthday = ? WHERE id = ?')->execute([$nickname, $birthday, $me['id']]);
+    });
+    return ['ok' => true, 'member' => public_member(member_by_id($me['id']))];
+}
+
+function action_upload_my_avatar()
+{
+    $me = require_member();
+    $contentType = isset($_SERVER['CONTENT_TYPE']) ? (string)$_SERVER['CONTENT_TYPE'] : '';
+    if (stripos($contentType, 'multipart/form-data') !== 0) {
+        fail(400, '잘못된 업로드 요청입니다.');
+    }
+    $contentLength = isset($_SERVER['CONTENT_LENGTH']) ? (float)$_SERVER['CONTENT_LENGTH'] : 0;
+    if ($contentLength > MAX_AVATAR_BODY_BYTES || (empty($_POST) && empty($_FILES) && $contentLength > 0)) {
+        fail(413, '프로필 사진은 2MB 이하만 업로드할 수 있습니다.');
+    }
+
+    $file = uploaded_file('avatar', '프로필 사진', true);
+    if ($file['size'] > MAX_THUMB_BYTES) {
+        fail(413, '프로필 사진은 2MB 이하만 업로드할 수 있습니다.');
+    }
+    $mime = sniff_image_type(read_file_head($file['path']));
+    if ($mime === null || !array_key_exists($mime, AVATAR_TYPES)) {
+        fail(400, '프로필 사진은 JPEG, PNG, WebP 형식만 업로드할 수 있습니다.');
+    }
+
+    $avatarId = bin2hex(random_bytes(16)) . '.' . AVATAR_TYPES[$mime];
+    if (!move_uploaded_file($file['path'], avatar_path($avatarId))) {
+        throw new RuntimeException('프로필 사진 저장 실패');
+    }
+
+    try {
+        $oldId = transaction(function (PDO $pdo) use ($me, $avatarId) {
+            $stmt = $pdo->prepare('SELECT avatar_id FROM members WHERE id = ?');
+            $stmt->execute([$me['id']]);
+            $cur = $stmt->fetch();
+            if ($cur === false) {
+                fail(404, '멤버를 찾을 수 없습니다.');
+            }
+            $pdo->prepare('UPDATE members SET avatar_id = ? WHERE id = ?')->execute([$avatarId, $me['id']]);
+            return (string)$cur['avatar_id'];
+        });
+    } catch (Throwable $e) {
+        remove_avatar_file($avatarId);
+        throw $e;
+    }
+    if ($oldId !== $avatarId) {
+        remove_avatar_file($oldId);
+    }
+    return ['ok' => true, 'avatarId' => $avatarId];
+}
+
+function action_delete_my_avatar()
+{
+    $me = require_member();
+    $oldId = transaction(function (PDO $pdo) use ($me) {
+        $stmt = $pdo->prepare('SELECT avatar_id FROM members WHERE id = ?');
+        $stmt->execute([$me['id']]);
+        $cur = $stmt->fetch();
+        if ($cur === false) {
+            fail(404, '멤버를 찾을 수 없습니다.');
+        }
+        $pdo->prepare("UPDATE members SET avatar_id = '' WHERE id = ?")->execute([$me['id']]);
+        return (string)$cur['avatar_id'];
+    });
+    remove_avatar_file($oldId);
+    return ['ok' => true];
+}
+
+function action_avatar()
+{
+    require_member();
+    $id = isset($_GET['id']) ? $_GET['id'] : '';
+    if (!is_avatar_id($id)) {
+        fail(400, '잘못된 프로필 사진 ID입니다.');
+    }
+    $path = avatar_path($id);
+    if (!is_file($path)) {
+        fail(404, '프로필 사진을 찾을 수 없습니다.');
+    }
+    $type = array_search(substr($id, strrpos($id, '.') + 1), AVATAR_TYPES, true);
+
+    $etag = '"' . $id . '"';
+    while (ob_get_level() > 0) {
+        ob_end_clean();
+    }
+    header('Cache-Control: private, max-age=31536000, immutable');
+    header('ETag: ' . $etag);
+    header('X-Content-Type-Options: nosniff');
+    if (etag_matches($etag)) {
+        http_response_code(304);
+        exit;
+    }
+    http_response_code(200);
+    header('Content-Type: ' . $type);
+    header('Content-Length: ' . (string)filesize($path));
+    readfile($path);
+    exit;
 }
 
 function action_feedbacks()
@@ -1764,6 +1952,10 @@ $routes = [
     'create_member' => ['POST', 'action_create_member'],
     'update_member' => ['POST', 'action_update_member'],
     'delete_member' => ['POST', 'action_delete_member'],
+    'update_my_profile' => ['POST', 'action_update_my_profile'],
+    'upload_my_avatar' => ['POST', 'action_upload_my_avatar'],
+    'delete_my_avatar' => ['POST', 'action_delete_my_avatar'],
+    'avatar' => ['GET', 'action_avatar'],
     'feedbacks' => ['GET', 'action_feedbacks'],
     'create_feedback' => ['POST', 'action_create_feedback'],
     'delete_feedback' => ['POST', 'action_delete_feedback'],
