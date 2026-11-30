@@ -207,7 +207,7 @@ export default function App() {
   const totalPhotos = useMemo(() => gatherings.reduce((sum, g) => sum + g.photos.length, 0), [gatherings]);
 
   const activeMembers = useMemo(
-    () => (session?.members.filter((m) => m.isActive) ?? []).sort((a, b) => a.name.localeCompare(b.name, 'ko')),
+    () => (session?.members.filter((m) => m.isActive && !m.isAdmin) ?? []).sort((a, b) => a.name.localeCompare(b.name, 'ko')),
     [session?.members],
   );
 

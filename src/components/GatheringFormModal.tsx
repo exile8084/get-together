@@ -102,7 +102,8 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
   const pendingRef = useRef<PendingFile[]>([]);
   pendingRef.current = pendingFiles;
 
-  const memberNames = useMemo(() => members.filter((m) => m.isActive).map((m) => m.name), [members]);
+  // 관리자는 후보에서 제외한다. 기록에 이미 있는 이름은 아래 guestAttendees로 계속 표시된다.
+  const memberNames = useMemo(() => members.filter((m) => m.isActive && !m.isAdmin).map((m) => m.name), [members]);
   const guestAttendees = attendees.filter((name) => !memberNames.includes(name));
   const existingPhotos: Photo[] = gathering?.photos ?? [];
 

@@ -345,7 +345,10 @@ export default function FeedbackModal({
                   <FeedbackItem
                     key={feedback.id}
                     feedback={feedback}
-                    canDelete={me.isAdmin || feedback.createdBy === me.id}
+                    canDelete={
+                      me.isAdmin ||
+                      (feedback.createdBy === me.id && feedback.status !== 'in_progress' && feedback.status !== 'done')
+                    }
                     deleting={deletingId === feedback.id}
                     disabled={deletingId !== null}
                     onDelete={() => void handleDelete(feedback)}

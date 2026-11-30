@@ -30,7 +30,7 @@ export default function MemberListModal({ me, members, gatherings, onClose, onRe
   }, [onClose]);
 
   const activeMembers = useMemo(
-    () => members.filter((m) => m.isActive).sort((a, b) => a.name.localeCompare(b.name, 'ko')),
+    () => members.filter((m) => m.isActive && !m.isAdmin).sort((a, b) => a.name.localeCompare(b.name, 'ko')),
     [members],
   );
 
@@ -97,11 +97,6 @@ export default function MemberListModal({ me, members, gatherings, onClose, onRe
                       {member.id === me.id && (
                         <span className="shrink-0 rounded-full bg-ink px-2 py-0.5 text-[11px] font-semibold text-white">
                           {PHRASES.common.me}
-                        </span>
-                      )}
-                      {member.isAdmin && (
-                        <span className="shrink-0 rounded-full bg-accent-50 px-2 py-0.5 text-[11px] font-semibold text-accent-600">
-                          {PHRASES.common.admin}
                         </span>
                       )}
                     </span>
