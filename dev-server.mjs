@@ -24,6 +24,7 @@ const DEFAULT_ADMIN_NAME = '관리자';
 const DEFAULT_ADMIN_PASSWORD = 'admin1234';
 const GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
 const GEMINI_TIMEOUT = 45; // 초
+const FEEDBACK_TITLE_TIMEOUT = 10; // 초 (개선 요청 제목 자동 생성 전용)
 const MAX_GEMINI_KEY_LEN = 200;
 const MAX_CHAT_MESSAGES = 20;
 const MAX_CHAT_TEXT_LEN = 2000;
@@ -1619,7 +1620,7 @@ async function generateFeedbackTitle(content) {
       contents: [{ role: 'user', parts: [{ text: content }] }],
       generationConfig: { temperature: 0.3, maxOutputTokens: 1024 },
     });
-    const [status, response] = await geminiPost(geminiApiKey(), body);
+    const [status, response] = await geminiPost(geminiApiKey(), body, FEEDBACK_TITLE_TIMEOUT);
     if (status !== 200) {
       if (status !== 0) console.error(`[get-together] Gemini 제목 생성 HTTP ${status}: ${response.slice(0, 500)}`);
       return '';
@@ -1660,10 +1661,13 @@ async function actionDeleteFeedback(ctx) {
   const data = await readJsonBody(ctx.req);
   const id = readId(inputValue(data, 'id'));
   transaction(() => {
-    const cur = dbOne('SELECT created_by FROM feedbacks WHERE id = ?', [id]);
+    const cur = dbOne('SELECT created_by, status FROM feedbacks WHERE id = ?', [id]);
     if (!cur) fail(404, '개선 요청을 찾을 수 없습니다.');
     if (Number(cur.created_by) !== me.id && me.is_admin !== 1) {
       fail(403, '작성자 본인 또는 관리자만 삭제할 수 있습니다.');
+    }
+    if (me.is_admin !== 1 && ['in_progress', 'done'].includes(cur.status)) {
+      fail(403, '처리 중이거나 반영 완료된 요청은 관리자만 삭제할 수 있습니다.');
     }
     dbRun('DELETE FROM feedbacks WHERE id = ?', [id]);
   });
@@ -1776,13 +1780,13 @@ function chatSystemPrompt(me) {
 }
 
 // Gemini에 JSON을 POST하고 [HTTP 상태, 응답 본문]을 돌려준다. 연결 실패·타임아웃은 상태 0.
-async function geminiPost(apiKey, body) {
+async function geminiPost(apiKey, body, timeout = GEMINI_TIMEOUT) {
   try {
     const res = await fetch(GEMINI_API_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body,
-      signal: AbortSignal.timeout(GEMINI_TIMEOUT * 1000),
+      signal: AbortSignal.timeout(timeout * 1000),
     });
     return [res.status, await res.text()];
   } catch (error) {
