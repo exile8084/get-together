@@ -2,6 +2,9 @@ import { CalendarDays, Camera, MapPin, UtensilsCrossed } from 'lucide-react';
 import { getPhotoUrl } from '../api';
 import { PHRASES } from '../phrases';
 import type { Gathering } from '../types';
+import { formatRating } from './StarRating';
+
+const MAX_CARD_PLACES = 3;
 
 const WEEKDAYS: readonly string[] = PHRASES.card.weekdays;
 
@@ -46,6 +49,13 @@ export default function GatheringCard({ gathering, onOpen }: GatheringCardProps)
   const cover = gathering.photos[0];
   const extraPhotos = gathering.photos.length - 1;
   const parsed = parseMetAt(gathering.metAt);
+  const places: { key: string; name: string; averageRating: number | null; ratingCount: number }[] =
+    gathering.places && gathering.places.length > 0
+      ? gathering.places.map((p) => ({ key: String(p.id), name: p.name, averageRating: p.averageRating, ratingCount: p.ratingCount }))
+      : gathering.place
+        ? [{ key: 'place', name: gathering.place, averageRating: null, ratingCount: 0 }]
+        : [];
+  const coverPlace = places[0] ? PHRASES.card.coverPlaces(places[0].name, places.length - 1) : gathering.place;
 
   return (
     <article className="min-w-0">
@@ -85,7 +95,7 @@ export default function GatheringCard({ gathering, onOpen }: GatheringCardProps)
               <p className="truncate text-xs font-medium text-accent-600">
                 {parsed ? PHRASES.card.yearWeekday(parsed.year, parsed.weekday) : gathering.metAt}
               </p>
-              <p className="mt-0.5 truncate font-semibold text-ink">{gathering.place}</p>
+              <p className="mt-0.5 truncate font-semibold text-ink">{coverPlace}</p>
             </div>
           </div>
         )}
@@ -99,10 +109,27 @@ export default function GatheringCard({ gathering, onOpen }: GatheringCardProps)
             {gathering.title && (
               <h3 className="mt-1.5 line-clamp-2 text-base font-bold text-ink">{gathering.title}</h3>
             )}
-            <p className="mt-1 flex items-center gap-1.5 text-sm text-stone-700">
-              <MapPin className="size-4 shrink-0 text-accent-500" aria-hidden="true" />
-              <span className="truncate">{gathering.place}</span>
-            </p>
+            {places.length > 0 && (
+              <ul className="mt-1 space-y-0.5" aria-label={PHRASES.card.places}>
+                {places.slice(0, MAX_CARD_PLACES).map((place) => (
+                  <li key={place.key} className="flex min-w-0 items-center gap-1.5 text-sm text-stone-700">
+                    <MapPin className="size-4 shrink-0 text-accent-500" aria-hidden="true" />
+                    <span className="min-w-0 truncate">{place.name}</span>
+                    {place.averageRating !== null && (
+                      <span
+                        className="shrink-0 text-xs font-semibold text-amber-600"
+                        aria-label={PHRASES.rating.averageLabel(formatRating(place.averageRating), place.ratingCount)}
+                      >
+                        {PHRASES.rating.average(formatRating(place.averageRating), place.ratingCount)}
+                      </span>
+                    )}
+                  </li>
+                ))}
+                {places.length > MAX_CARD_PLACES && (
+                  <li className="pl-5.5 text-xs text-stone-500">{PHRASES.card.morePlaces(places.length - MAX_CARD_PLACES)}</li>
+                )}
+              </ul>
+            )}
           </div>
 
           {gathering.attendees.length > 0 && (

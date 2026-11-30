@@ -16,10 +16,11 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react';
-import { ApiError, deleteGathering, deletePhoto, getPhotoUrl, uploadPhoto } from '../api';
+import { ApiError, deleteGathering, deletePhoto, getPhotoUrl, ratePlace, uploadPhoto } from '../api';
 import { PHRASES } from '../phrases';
-import type { Gathering, Photo } from '../types';
+import type { Gathering, GatheringPlace, Photo } from '../types';
 import { formatMetAt } from './GatheringCard';
+import StarRating, { formatRating } from './StarRating';
 
 interface GatheringDetailModalProps {
   gathering: Gathering;
@@ -64,11 +65,13 @@ export default function GatheringDetailModal({
   const [upload, setUpload] = useState<UploadState | null>(null);
   const [deletingPhotoId, setDeletingPhotoId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [ratingSave, setRatingSave] = useState<{ placeId: number; value: number | null } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const gatheringRef = useRef(gathering);
   gatheringRef.current = gathering;
 
   const photos = gathering.photos;
+  const places = gathering.places ?? [];
   const busy = upload !== null || deleting;
 
   useEffect(() => {
@@ -135,6 +138,21 @@ export default function GatheringDetailModal({
     }
   }
 
+  async function handleRate(place: GatheringPlace, value: number | null) {
+    if (ratingSave !== null) return;
+    setRatingSave({ placeId: place.id, value });
+    try {
+      const updated = await ratePlace(place.id, value);
+      const latest = gatheringRef.current;
+      onChange({ ...latest, places: updated.places });
+      onToast(value === null ? PHRASES.rating.cleared(place.name) : PHRASES.rating.saved(place.name, formatRating(value)));
+    } catch (err) {
+      onError(err);
+    } finally {
+      setRatingSave(null);
+    }
+  }
+
   async function handleDeleteGathering() {
     const label = gathering.title || gathering.place;
     if (!window.confirm(PHRASES.detail.deleteConfirm(label, photos.length))) return;
@@ -186,10 +204,99 @@ export default function GatheringDetailModal({
         {/* 본문 */}
         <div className="scrollbar-thin flex-1 overflow-x-hidden overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
           <section className="space-y-3 rounded-2xl border border-stone-200/80 bg-white p-4">
-            <p className="flex items-start gap-2 text-sm text-stone-700">
-              <MapPin className="mt-0.5 size-4 shrink-0 text-accent-500" aria-hidden="true" />
-              <span className="min-w-0 break-words">{gathering.place}</span>
-            </p>
+            {places.length === 0 && (
+              <p className="flex items-start gap-2 text-sm text-stone-700">
+                <MapPin className="mt-0.5 size-4 shrink-0 text-accent-500" aria-hidden="true" />
+                <span className="min-w-0 break-words">{gathering.place}</span>
+              </p>
+            )}
+            {places.length > 0 && (
+              <div className="min-w-0">
+                <h3 className="mb-2 text-xs font-semibold text-stone-500">{PHRASES.rating.sectionTitle}</h3>
+                <ol className="space-y-2.5">
+                  {places.map((place, index) => {
+                    const saving = ratingSave !== null && ratingSave.placeId === place.id;
+                    const myValue = ratingSave !== null && ratingSave.placeId === place.id ? ratingSave.value : place.myRating;
+                    return (
+                      <li key={place.id} className="min-w-0 rounded-xl border border-stone-100 bg-stone-50/60 p-3">
+                        <div className="flex min-w-0 items-start gap-2">
+                          {places.length > 1 ? (
+                            <span className="mt-px flex size-5 shrink-0 items-center justify-center rounded-full bg-accent-500 text-[11px] font-bold text-white">
+                              {PHRASES.form.placeOrder(index + 1)}
+                            </span>
+                          ) : (
+                            <MapPin className="mt-0.5 size-4 shrink-0 text-accent-500" aria-hidden="true" />
+                          )}
+                          <p className="min-w-0 flex-1 text-sm font-semibold break-words text-stone-800">
+                            {place.name}
+                            {place.averageRating !== null ? (
+                              <span
+                                className="ml-1.5 inline-block text-xs font-semibold whitespace-nowrap text-amber-600"
+                                aria-label={PHRASES.rating.averageLabel(formatRating(place.averageRating), place.ratingCount)}
+                              >
+                                {PHRASES.rating.average(formatRating(place.averageRating), place.ratingCount)}
+                              </span>
+                            ) : (
+                              <span className="ml-1.5 inline-block text-xs font-normal whitespace-nowrap text-stone-400">
+                                {PHRASES.rating.noRating}
+                              </span>
+                            )}
+                          </p>
+                        </div>
+
+                        <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                          <StarRating
+                            value={myValue}
+                            onChange={(v) => handleRate(place, v)}
+                            disabled={ratingSave !== null}
+                            label={PHRASES.rating.inputLabel(place.name)}
+                          />
+                          <span className="text-xs text-stone-500" aria-live="polite">
+                            {saving ? (
+                              <span className="inline-flex items-center gap-1">
+                                <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+                                {PHRASES.rating.saving}
+                              </span>
+                            ) : myValue !== null ? (
+                              `${PHRASES.rating.myRating} ${PHRASES.rating.myRatingValue(formatRating(myValue))}`
+                            ) : (
+                              PHRASES.rating.notRated
+                            )}
+                          </span>
+                          {!saving && place.myRating !== null && (
+                            <button
+                              type="button"
+                              onClick={() => handleRate(place, null)}
+                              disabled={ratingSave !== null}
+                              className="rounded-full px-2 py-0.5 text-xs font-medium text-stone-500 underline-offset-2 transition hover:bg-stone-200/70 hover:text-stone-700 disabled:opacity-50"
+                              aria-label={PHRASES.rating.clearLabel(place.name)}
+                            >
+                              {PHRASES.rating.clear}
+                            </button>
+                          )}
+                        </div>
+
+                        {place.ratings.length > 0 && (
+                          <ul className="mt-2 flex min-w-0 flex-wrap gap-1.5" aria-label={PHRASES.rating.ratersLabel(place.name)}>
+                            {place.ratings.map((r) => (
+                              <li
+                                key={r.memberId}
+                                className="inline-flex max-w-full items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-xs text-stone-600 ring-1 ring-stone-200"
+                              >
+                                <span className="truncate font-medium">{r.memberName}</span>
+                                <span className="shrink-0 font-semibold text-amber-600">
+                                  {PHRASES.rating.memberRating(formatRating(r.rating))}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ol>
+              </div>
+            )}
 
             {gathering.attendees.length > 0 && (
               <div className="flex items-start gap-2">

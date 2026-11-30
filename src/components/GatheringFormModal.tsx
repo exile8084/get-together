@@ -23,6 +23,29 @@ interface PendingFile {
 const MAX_ATTENDEE_LEN = 30;
 const MAX_MENU_LEN = 50;
 const MAX_LIST_COUNT = 50;
+const MAX_PLACES = 20;
+const MAX_PLACE_LEN = 100;
+
+interface PlaceDraft {
+  key: string;
+  /** 기존 장소 id (새 장소는 undefined) */
+  id?: number;
+  name: string;
+}
+
+let placeSeq = 0;
+
+function newPlaceDraft(name = '', id?: number): PlaceDraft {
+  placeSeq += 1;
+  return id === undefined ? { key: `pl${placeSeq}`, name } : { key: `pl${placeSeq}`, id, name };
+}
+
+function initialPlaces(gathering: Gathering | null): PlaceDraft[] {
+  if (gathering?.places && gathering.places.length > 0) {
+    return gathering.places.map((p) => newPlaceDraft(p.name, p.id));
+  }
+  return [newPlaceDraft(gathering?.place ?? '')];
+}
 
 function todayString(): string {
   const d = new Date();
@@ -58,7 +81,8 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
   const [endTime, setEndTime] = useState(() =>
     /^\d{2}:\d{2}$/.test(gathering?.endedAt ?? '') ? (gathering?.endedAt ?? '') : '',
   );
-  const [place, setPlace] = useState(gathering?.place ?? '');
+  const [places, setPlaces] = useState<PlaceDraft[]>(() => initialPlaces(gathering));
+  const placeListRef = useRef<HTMLOListElement>(null);
   const [title, setTitle] = useState(gathering?.title ?? '');
   const [attendees, setAttendees] = useState<string[]>(gathering?.attendees ?? []);
   const [attendeeInput, setAttendeeInput] = useState('');
@@ -105,6 +129,32 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
 
   function markDirty() {
     if (!dirty) setDirty(true);
+  }
+
+  // ---- 장소 ----
+  function changePlace(key: string, name: string) {
+    markDirty();
+    setPlaces((prev) => prev.map((p) => (p.key === key ? { ...p, name } : p)));
+  }
+
+  function addPlace() {
+    if (places.length >= MAX_PLACES) {
+      setError(PHRASES.form.placeLimitReached(MAX_PLACES));
+      return;
+    }
+    markDirty();
+    setPlaces((prev) => [...prev, newPlaceDraft()]);
+    // 새로 추가한 입력창으로 포커스 이동
+    window.setTimeout(() => {
+      const inputs = placeListRef.current?.querySelectorAll('input');
+      inputs?.[inputs.length - 1]?.focus();
+    }, 0);
+  }
+
+  function removePlace(key: string) {
+    if (places.length <= 1) return;
+    markDirty();
+    setPlaces((prev) => prev.filter((p) => p.key !== key));
   }
 
   // ---- 참석자 ----
@@ -213,7 +263,12 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
       setError(PHRASES.form.dateRequired);
       return;
     }
-    if (place.trim() === '') {
+    const finalPlaces = places
+      .map((p) => ({ id: p.id, name: p.name.trim() }))
+      .filter((p) => p.name !== '')
+      .map((p) => (p.id === undefined ? { name: p.name } : { id: p.id, name: p.name }));
+    const firstPlace = finalPlaces[0];
+    if (!firstPlace) {
       setError(PHRASES.form.placeRequired);
       return;
     }
@@ -225,7 +280,8 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
     const input: GatheringInput = {
       metAt: time ? `${date}T${time.slice(0, 5)}` : date,
       endedAt: endTime ? endTime.slice(0, 5) : '',
-      place: place.trim(),
+      place: firstPlace.name,
+      places: finalPlaces,
       title: title.trim(),
       memo: memo.trim(),
       attendees: finalAttendees,
@@ -418,22 +474,61 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
 
           {/* 장소 */}
           <div>
-            <label htmlFor="gf-place" className={labelClass}>
-              {PHRASES.form.placeLabel} <span className="text-accent-500">{PHRASES.common.required}</span>
-            </label>
-            <input
-              id="gf-place"
-              type="text"
-              required
-              maxLength={100}
-              value={place}
-              onChange={(e) => {
-                markDirty();
-                setPlace(e.target.value);
-              }}
-              placeholder={PHRASES.form.placePlaceholder}
-              className={inputClass}
-            />
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <label htmlFor={`gf-place-${places[0]?.key ?? ''}`} className="text-sm font-semibold text-stone-700">
+                {PHRASES.form.placeLabel} <span className="text-accent-500">{PHRASES.common.required}</span>
+              </label>
+              {places.length > 1 && (
+                <span className="text-xs text-stone-400">{PHRASES.form.placeCount(places.length, MAX_PLACES)}</span>
+              )}
+            </div>
+            <ol ref={placeListRef} className="space-y-2">
+              {places.map((p, index) => (
+                <li key={p.key} className="flex min-w-0 items-center gap-1.5">
+                  {places.length > 1 && (
+                    <span
+                      className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent-50 text-xs font-bold text-accent-600"
+                      aria-hidden="true"
+                    >
+                      {PHRASES.form.placeOrder(index + 1)}
+                    </span>
+                  )}
+                  <input
+                    id={`gf-place-${p.key}`}
+                    type="text"
+                    required={index === 0}
+                    maxLength={MAX_PLACE_LEN}
+                    value={p.name}
+                    onChange={(e) => changePlace(p.key, e.target.value)}
+                    placeholder={index === 0 ? PHRASES.form.placePlaceholder : PHRASES.form.placeMorePlaceholder}
+                    aria-label={places.length > 1 ? PHRASES.form.placeInputLabel(index + 1) : undefined}
+                    className={inputClass}
+                  />
+                  {places.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => removePlace(p.key)}
+                      className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-stone-300 bg-white text-stone-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                      aria-label={PHRASES.form.placeRemoveLabel(index + 1)}
+                    >
+                      <X className="size-4" />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ol>
+            <div className="mt-2 flex min-w-0 flex-wrap items-center justify-between gap-2">
+              <p className="min-w-0 flex-1 text-xs text-stone-400">{places.length > 1 ? PHRASES.form.placeHint : ''}</p>
+              <button
+                type="button"
+                onClick={addPlace}
+                disabled={places.length >= MAX_PLACES}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-accent-200 bg-accent-50 px-3 py-1.5 text-xs font-semibold text-accent-700 transition hover:bg-accent-100 disabled:opacity-50"
+              >
+                <Plus className="size-3.5" aria-hidden="true" />
+                {PHRASES.form.addPlace}
+              </button>
+            </div>
           </div>
 
           {/* 제목 */}

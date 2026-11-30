@@ -37,13 +37,39 @@ export interface Photo {
   createdAt: string;
 }
 
+export interface PlaceRating {
+  memberId: number;
+  memberName: string;
+  /** 0.5~5.0 (0.5 단위) */
+  rating: number;
+}
+
+export interface GatheringPlace {
+  id: number;
+  name: string;
+  /** 평균 별점 (소수 둘째 자리 반올림, 평가가 없으면 null) */
+  averageRating: number | null;
+  ratingCount: number;
+  /** 현재 로그인 멤버의 별점 (없으면 null) */
+  myRating: number | null;
+  ratings: PlaceRating[];
+}
+
+export interface GatheringPlaceInput {
+  /** 기존 장소 id (새 장소는 생략) */
+  id?: number;
+  name: string;
+}
+
 export interface Gathering {
   id: number;
   /** `YYYY-MM-DD` 또는 `YYYY-MM-DDTHH:MM` */
   metAt: string;
   /** 헤어진 시간 `HH:MM` 또는 빈 문자열 */
   endedAt: string;
+  /** 첫 번째 장소명 (하위 호환) */
   place: string;
+  places: GatheringPlace[];
   title: string;
   memo: string;
   attendees: string[];
@@ -113,7 +139,9 @@ export interface GatheringInput {
   metAt: string;
   /** 헤어진 시간 `HH:MM` 또는 빈 문자열 */
   endedAt: string;
+  /** 첫 번째 장소명 */
   place: string;
+  places: GatheringPlaceInput[];
   title: string;
   memo: string;
   attendees: string[];

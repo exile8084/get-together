@@ -111,6 +111,12 @@ export async function deleteGathering(id: number): Promise<void> {
   await request<{ ok: true }>('delete_gathering', { id });
 }
 
+/** 장소 별점을 저장한다. `rating`이 null이면 내 별점을 삭제한다. */
+export async function ratePlace(placeId: number, rating: number | null): Promise<Gathering> {
+  const data = await request<{ ok: true; gathering: Gathering }>('rate_place', { placeId, rating });
+  return data.gathering;
+}
+
 /** 다음 모임 예정일을 저장한다. `scheduledAt`이 빈 문자열이면 해제하고 null을 돌려준다. */
 export async function updateNextGathering(input: NextGatheringInput): Promise<NextGathering | null> {
   const data = await request<{ ok: true; nextGathering: NextGathering | null }>('update_next_gathering', input);

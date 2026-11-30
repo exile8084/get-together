@@ -211,7 +211,9 @@ export default function App() {
     return gatherings.filter((g) => {
       if (!selectedMembers.every((name) => g.attendees.includes(name))) return false;
       if (tokens.length === 0) return true;
-      const haystack = normalize([g.place, g.title, g.memo, g.metAt, g.endedAt, ...g.menus, ...g.attendees].join('\n'));
+      const haystack = normalize(
+        [g.place, ...(g.places ?? []).map((p) => p.name), g.title, g.memo, g.metAt, g.endedAt, ...g.menus, ...g.attendees].join('\n'),
+      );
       return tokens.every((t) => haystack.includes(t));
     });
   }, [gatherings, search, selectedMembers]);
