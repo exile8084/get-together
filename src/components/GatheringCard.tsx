@@ -1,7 +1,9 @@
-import { CalendarDays, Camera, MapPin, UtensilsCrossed } from 'lucide-react';
-import { getPhotoUrl } from '../api';
+import { useState } from 'react';
+import type { FormEvent } from 'react';
+import { CalendarDays, Camera, LoaderCircle, MapPin, Send, UtensilsCrossed, X } from 'lucide-react';
+import { createComment, deleteComment, getPhotoUrl } from '../api';
 import { PHRASES } from '../phrases';
-import type { Gathering } from '../types';
+import type { Gathering, GatheringComment, Me } from '../types';
 import { formatRating } from './StarRating';
 
 const MAX_CARD_PLACES = 3;
@@ -42,27 +44,41 @@ export function formatMetAt(metAt: string, endedAt?: string): string {
 
 interface GatheringCardProps {
   gathering: Gathering;
+  /** 로그인한 멤버 (커멘트 삭제 권한 판단용) */
+  me: Pick<Me, 'id' | 'isAdmin'>;
   onOpen: (gathering: Gathering) => void;
+  /** 커멘트가 추가·삭제되었을 때 (최신순 목록) */
+  onCommentsChange: (gatheringId: number, comments: GatheringComment[]) => void;
+  onToast: (message: string, type?: 'success' | 'error') => void;
+  onError: (error: unknown) => void;
 }
 
-export default function GatheringCard({ gathering, onOpen }: GatheringCardProps) {
+export default function GatheringCard({ gathering, me, onOpen, onCommentsChange, onToast, onError }: GatheringCardProps) {
   const cover = gathering.photos[0];
   const extraPhotos = gathering.photos.length - 1;
   const parsed = parseMetAt(gathering.metAt);
-  const places: { key: string; name: string; averageRating: number | null; ratingCount: number }[] =
+  const allPlaces: { key: string; name: string; isPrimary: boolean; averageRating: number | null; ratingCount: number }[] =
     gathering.places && gathering.places.length > 0
-      ? gathering.places.map((p) => ({ key: String(p.id), name: p.name, averageRating: p.averageRating, ratingCount: p.ratingCount }))
+      ? gathering.places.map((p) => ({
+          key: String(p.id),
+          name: p.name,
+          isPrimary: p.isPrimary === true,
+          averageRating: p.averageRating,
+          ratingCount: p.ratingCount,
+        }))
       : gathering.place
-        ? [{ key: 'place', name: gathering.place, averageRating: null, ratingCount: 0 }]
+        ? [{ key: 'place', name: gathering.place, isPrimary: true, averageRating: null, ratingCount: 0 }]
         : [];
+  // 대표 장소를 맨 앞에 두고 나머지는 다녀간 순서를 유지한다
+  const places = [...allPlaces.filter((p) => p.isPrimary), ...allPlaces.filter((p) => !p.isPrimary)];
   const coverPlace = places[0] ? PHRASES.card.coverPlaces(places[0].name, places.length - 1) : gathering.place;
 
   return (
-    <article className="min-w-0">
+    <article className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-stone-200/80 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
       <button
         type="button"
         onClick={() => onOpen(gathering)}
-        className="group flex h-full w-full flex-col overflow-hidden rounded-2xl border border-stone-200/80 bg-white text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus-visible:ring-4 focus-visible:ring-accent-100 focus-visible:outline-none"
+        className="group flex w-full flex-1 flex-col text-left focus-visible:ring-4 focus-visible:ring-accent-100 focus-visible:outline-none focus-visible:ring-inset"
       >
         {cover ? (
           <div className="relative aspect-[4/3] w-full overflow-hidden bg-stone-100">
@@ -114,6 +130,11 @@ export default function GatheringCard({ gathering, onOpen }: GatheringCardProps)
                 {places.slice(0, MAX_CARD_PLACES).map((place) => (
                   <li key={place.key} className="flex min-w-0 items-center gap-1.5 text-sm text-stone-700">
                     <MapPin className="size-4 shrink-0 text-accent-500" aria-hidden="true" />
+                    {places.length > 1 && place.isPrimary && (
+                      <span className="shrink-0 rounded bg-accent-100 px-1 py-px text-[10px] font-bold text-accent-700">
+                        {PHRASES.card.primaryPlace}
+                      </span>
+                    )}
                     <span className="min-w-0 truncate">{place.name}</span>
                     {place.averageRating !== null && (
                       <span
@@ -176,6 +197,167 @@ export default function GatheringCard({ gathering, onOpen }: GatheringCardProps)
           )}
         </div>
       </button>
+      <CardComments
+        gatheringId={gathering.id}
+        comments={gathering.comments ?? []}
+        me={me}
+        onCommentsChange={onCommentsChange}
+        onToast={onToast}
+        onError={onError}
+      />
     </article>
+  );
+}
+
+const MAX_COMMENT_LEN = 500;
+const COLLAPSED_COMMENTS = 3;
+
+/** ISO 시각을 로컬 `M/D HH:MM`으로 표시한다. */
+function formatCommentTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return PHRASES.comment.time(d.getMonth() + 1, d.getDate(), pad(d.getHours()), pad(d.getMinutes()));
+}
+
+interface CardCommentsProps {
+  gatheringId: number;
+  /** 최신순 */
+  comments: GatheringComment[];
+  me: Pick<Me, 'id' | 'isAdmin'>;
+  onCommentsChange: (gatheringId: number, comments: GatheringComment[]) => void;
+  onToast: (message: string, type?: 'success' | 'error') => void;
+  onError: (error: unknown) => void;
+}
+
+/** 모임 카드 하단 커멘트: 입력창 아래에 최신 커멘트부터 표시한다. */
+function CardComments({ gatheringId, comments, me, onCommentsChange, onToast, onError }: CardCommentsProps) {
+  const [content, setContent] = useState('');
+  const [sending, setSending] = useState(false);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [expanded, setExpanded] = useState(false);
+
+  const visible = expanded ? comments : comments.slice(0, COLLAPSED_COMMENTS);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (sending) return;
+    const trimmed = content.trim();
+    if (trimmed === '') return;
+    if (Array.from(trimmed).length > MAX_COMMENT_LEN) {
+      onToast(PHRASES.comment.tooLong(MAX_COMMENT_LEN), 'error');
+      return;
+    }
+    setSending(true);
+    try {
+      const comment = await createComment(gatheringId, trimmed);
+      onCommentsChange(gatheringId, [comment, ...comments.filter((c) => c.id !== comment.id)]);
+      setContent('');
+    } catch (err) {
+      onError(err);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function handleDelete(comment: GatheringComment) {
+    if (deletingId !== null) return;
+    if (!window.confirm(PHRASES.comment.deleteConfirm)) return;
+    setDeletingId(comment.id);
+    try {
+      await deleteComment(comment.id);
+      onCommentsChange(
+        gatheringId,
+        comments.filter((c) => c.id !== comment.id),
+      );
+      onToast(PHRASES.comment.deleted);
+    } catch (err) {
+      onError(err);
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  return (
+    <div
+      className="min-w-0 border-t border-stone-100 px-4 pt-3 pb-3.5"
+      onClick={(e) => e.stopPropagation()}
+      aria-label={PHRASES.comment.sectionLabel}
+      role="group"
+    >
+      <form onSubmit={handleSubmit} className="flex min-w-0 gap-1.5">
+        <input
+          type="text"
+          value={content}
+          maxLength={MAX_COMMENT_LEN}
+          onChange={(e) => setContent(e.target.value)}
+          onClick={(e) => e.stopPropagation()}
+          placeholder={PHRASES.comment.inputPlaceholder}
+          aria-label={PHRASES.comment.inputLabel}
+          disabled={sending}
+          className="min-w-0 flex-1 rounded-lg border border-stone-200 bg-stone-50 px-3 py-1.5 text-base text-ink outline-none transition placeholder:text-stone-400 focus:border-accent-400 focus:bg-white focus:ring-2 focus:ring-accent-100 disabled:opacity-60 sm:text-sm"
+        />
+        <button
+          type="submit"
+          onClick={(e) => e.stopPropagation()}
+          disabled={sending || content.trim() === ''}
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-accent-500 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-accent-600 disabled:opacity-50"
+          aria-label={sending ? PHRASES.comment.sending : PHRASES.comment.send}
+        >
+          {sending ? (
+            <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+          ) : (
+            <Send className="size-3.5" aria-hidden="true" />
+          )}
+          <span>{PHRASES.comment.send}</span>
+        </button>
+      </form>
+
+      {visible.length > 0 && (
+        <ul className="mt-2.5 space-y-1.5">
+          {visible.map((c) => {
+            const canDelete = c.createdBy === me.id || me.isAdmin;
+            return (
+              <li key={c.id} className="flex min-w-0 items-start gap-1.5 text-sm leading-snug">
+                <span className="max-w-[6rem] shrink-0 truncate font-semibold text-stone-700">{c.createdByName}</span>
+                <span className="min-w-0 flex-1 break-words whitespace-pre-line text-stone-600">{c.content}</span>
+                <time dateTime={c.createdAt} className="shrink-0 pt-px text-[11px] text-stone-400">
+                  {formatCommentTime(c.createdAt)}
+                </time>
+                {canDelete && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleDelete(c);
+                    }}
+                    disabled={deletingId !== null}
+                    className="-mr-1 flex size-5 shrink-0 items-center justify-center rounded text-stone-400 transition hover:bg-red-50 hover:text-red-600 disabled:opacity-40"
+                    aria-label={PHRASES.comment.delete}
+                    title={PHRASES.comment.delete}
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {comments.length > COLLAPSED_COMMENTS && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setExpanded((v) => !v);
+          }}
+          className="mt-1.5 text-xs font-semibold text-accent-600 hover:underline"
+        >
+          {expanded ? PHRASES.comment.collapse : PHRASES.comment.showAll(comments.length)}
+        </button>
+      )}
+    </div>
   );
 }

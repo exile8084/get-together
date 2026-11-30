@@ -235,6 +235,11 @@ export default function GatheringDetailModal({
                             <MapPin className="mt-0.5 size-4 shrink-0 text-accent-500" aria-hidden="true" />
                           )}
                           <p className="min-w-0 flex-1 text-sm font-semibold break-words text-stone-800">
+                            {places.length > 1 && place.isPrimary && (
+                              <span className="mr-1.5 inline-block rounded-md bg-accent-100 px-1.5 py-px align-[1px] text-[11px] font-bold whitespace-nowrap text-accent-700">
+                                {PHRASES.card.primaryPlace}
+                              </span>
+                            )}
                             {place.name}
                             {place.averageRating !== null ? (
                               <span

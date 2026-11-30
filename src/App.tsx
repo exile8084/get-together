@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookHeart,
-  CalendarClock,
+  CalendarHeart,
   CalendarPlus,
   Camera,
   CircleAlert,
@@ -9,7 +9,6 @@ import {
   Hammer,
   LoaderCircle,
   LogOut,
-  MapPin,
   NotebookPen,
   Pencil,
   Plus,
@@ -23,17 +22,17 @@ import {
 import { ApiError, getAvatarUrl, getGatherings, getSession, logout } from './api';
 import AiChatModal from './components/AiChatModal';
 import AiIcon from './components/AiIcon';
+import DesiredDatesModal, { formatDesiredDate, todayDateString } from './components/DesiredDatesModal';
 import FeedbackModal from './components/FeedbackModal';
-import GatheringCard, { formatMetAt } from './components/GatheringCard';
+import GatheringCard from './components/GatheringCard';
 import GatheringDetailModal from './components/GatheringDetailModal';
 import GatheringFormModal from './components/GatheringFormModal';
 import IssueReportModal from './components/IssueReportModal';
 import LoginView from './components/LoginView';
 import MemberListModal from './components/MemberListModal';
-import NextGatheringModal from './components/NextGatheringModal';
 import SettingsModal from './components/SettingsModal';
 import { PHRASES } from './phrases';
-import type { AuthenticatedSession, Feedback, Gathering, NextGathering } from './types';
+import type { AuthenticatedSession, DesiredDates, Feedback, Gathering, GatheringComment } from './types';
 
 type ToastType = 'success' | 'error';
 
@@ -51,16 +50,47 @@ function normalize(text: string): string {
   return text.toLocaleLowerCase('ko-KR').normalize('NFC');
 }
 
-/** 예정일(`YYYY-MM-DD...`)과 오늘(로컬 날짜)의 차이로 D-Day 문구를 만든다. */
-function formatDDay(scheduledAt: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(scheduledAt);
+/** 희망일 카드에 표시할 최대 날짜 수 (최다 득표 동률도 이 수를 넘지 않음) */
+const MAX_TOP_DESIRED_DATES = 5;
+/** 최다 득표 동률이 아니면 표시할 기본 날짜 수 */
+const BASE_TOP_DESIRED_DATES = 3;
+
+/** 희망일(`YYYY-MM-DD`)과 오늘(로컬 날짜)의 차이로 D-Day 문구를 만든다. */
+function formatDDay(date: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(date);
   if (!m) return '';
   const target = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   const now = new Date();
   const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
   const diff = Math.round((target - today) / 86400000);
-  if (diff === 0) return PHRASES.nextGathering.dDayToday;
-  return diff > 0 ? PHRASES.nextGathering.dDayBefore(diff) : PHRASES.nextGathering.dDayAfter(-diff);
+  if (diff === 0) return PHRASES.desiredDates.dDayToday;
+  return diff > 0 ? PHRASES.desiredDates.dDayBefore(diff) : '';
+}
+
+interface DesiredDateRank {
+  date: string;
+  names: string[];
+}
+
+/** 오늘 이후 희망일을 득표 내림차순 → 날짜 오름차순으로 정렬해 상위 날짜만 돌려준다. */
+function rankDesiredDates(desiredDates: DesiredDates[]): DesiredDateRank[] {
+  const today = todayDateString();
+  const byDate = new Map<string, string[]>();
+  for (const entry of desiredDates) {
+    for (const date of entry.dates) {
+      if (date < today) continue;
+      const names = byDate.get(date) ?? [];
+      names.push(entry.memberName);
+      byDate.set(date, names);
+    }
+  }
+  const sorted = [...byDate.entries()]
+    .map(([date, names]) => ({ date, names }))
+    .sort((a, b) => b.names.length - a.names.length || (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const topCount = sorted[0]?.names.length ?? 0;
+  return sorted
+    .filter((item, index) => index < BASE_TOP_DESIRED_DATES || item.names.length === topCount)
+    .slice(0, MAX_TOP_DESIRED_DATES);
 }
 
 export default function App() {
@@ -82,7 +112,7 @@ export default function App() {
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [membersOpen, setMembersOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
-  const [nextGatheringOpen, setNextGatheringOpen] = useState(false);
+  const [desiredDatesOpen, setDesiredDatesOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'account' | 'admin'>('account');
   /** 오류 신고 대상 모달 이름 (null이면 신고 창 닫힘) */
   const [reportTarget, setReportTarget] = useState<string | null>(null);
@@ -108,7 +138,7 @@ export default function App() {
     setFeedbackOpen(false);
     setMembersOpen(false);
     setAiOpen(false);
-    setNextGatheringOpen(false);
+    setDesiredDatesOpen(false);
     setReportTarget(null);
     setLatestFeedback(null);
     setSearch('');
@@ -192,7 +222,7 @@ export default function App() {
     feedbackOpen ||
     membersOpen ||
     aiOpen ||
-    nextGatheringOpen ||
+    desiredDatesOpen ||
     reportTarget !== null;
   useEffect(() => {
     if (!anyModalOpen) return;
@@ -242,6 +272,14 @@ export default function App() {
     return groups;
   }, [filtered]);
 
+  const topDesiredDates = useMemo(() => rankDesiredDates(session?.desiredDates ?? []), [session?.desiredDates]);
+  const desiredMemberCount = session?.desiredDates?.length ?? 0;
+  const sessionDesiredDates = session?.desiredDates;
+  const myDesiredDates = useMemo(
+    () => sessionDesiredDates?.find((d) => d.memberId === sessionMemberId)?.dates ?? [],
+    [sessionDesiredDates, sessionMemberId],
+  );
+
   const detailGathering = detailId !== null ? (gatherings.find((g) => g.id === detailId) ?? null) : null;
 
   useEffect(() => {
@@ -261,6 +299,10 @@ export default function App() {
     });
   }
 
+  const handleCommentsChange = useCallback((gatheringId: number, comments: GatheringComment[]) => {
+    setGatherings((prev) => prev.map((g) => (g.id === gatheringId ? { ...g, comments } : g)));
+  }, []);
+
   async function handleLogout() {
     try {
       await logout();
@@ -279,13 +321,13 @@ export default function App() {
   }, []);
   const closeMembers = useCallback(() => setMembersOpen(false), []);
   const closeAi = useCallback(() => setAiOpen(false), []);
-  const closeNextGathering = useCallback(() => setNextGatheringOpen(false), []);
+  const closeDesiredDates = useCallback(() => setDesiredDatesOpen(false), []);
   const closeReport = useCallback(() => setReportTarget(null), []);
 
-  const handleNextGatheringChange = useCallback(
-    (nextGathering: NextGathering | null, message: string) => {
-      setSession((prev) => (prev ? { ...prev, nextGathering } : prev));
-      setNextGatheringOpen(false);
+  const handleDesiredDatesSaved = useCallback(
+    (desiredDates: DesiredDates[], message: string) => {
+      setSession((prev) => (prev ? { ...prev, desiredDates } : prev));
+      setDesiredDatesOpen(false);
       showToast(message);
     },
     [showToast],
@@ -385,7 +427,7 @@ export default function App() {
 
   const filtering = search.trim() !== '' || selectedMembers.length > 0;
   const reviewCount = session.me.isAdmin ? session.needsReviewCount : 0;
-  const nextGathering = session.nextGathering ?? null;
+  const hasMyDesiredDates = myDesiredDates.length > 0;
 
   return (
     <div className="min-h-dvh bg-paper">
@@ -480,51 +522,74 @@ export default function App() {
       </header>
 
       <main className="mx-auto max-w-5xl px-4 pt-4 pb-24 sm:px-6 sm:pt-6">
-        {/* 다음 모임 예정 */}
-        {nextGathering && (
-          <section
-            className="mb-4 rounded-2xl border border-accent-200 bg-accent-50 p-4 shadow-sm"
-            aria-label={PHRASES.nextGathering.bannerTitle}
-          >
-            <div className="flex min-w-0 items-start gap-3">
-              <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-white text-accent-600 ring-1 ring-accent-200">
-                <CalendarClock className="size-5" aria-hidden="true" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                  <h2 className="text-sm font-bold text-accent-700">{PHRASES.nextGathering.bannerTitle}</h2>
-                  <span className="shrink-0 rounded-full bg-accent-500 px-2 py-0.5 text-xs font-bold text-white">
-                    {formatDDay(nextGathering.scheduledAt)}
-                  </span>
-                </div>
-                <p className="mt-1 break-words text-base font-bold text-ink">{formatMetAt(nextGathering.scheduledAt)}</p>
-                {nextGathering.place && (
-                  <p className="mt-1 flex min-w-0 items-start gap-1 text-sm text-stone-700">
-                    <MapPin className="mt-0.5 size-4 shrink-0 text-accent-500" aria-hidden="true" />
-                    <span className="min-w-0 break-words">{nextGathering.place}</span>
-                  </p>
-                )}
-                {nextGathering.memo && (
-                  <p className="mt-1 text-sm break-words whitespace-pre-line text-stone-600">{nextGathering.memo}</p>
-                )}
-                {nextGathering.updatedByName && (
-                  <p className="mt-1.5 truncate text-xs text-stone-400">
-                    {PHRASES.nextGathering.updatedBy(nextGathering.updatedByName)}
-                  </p>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => setNextGatheringOpen(true)}
-                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-accent-200 bg-white px-3 py-1.5 text-xs font-semibold text-accent-700 transition hover:bg-accent-100"
-                aria-label={PHRASES.nextGathering.changeLabel}
-              >
-                <Pencil className="size-3.5" aria-hidden="true" />
-                {PHRASES.nextGathering.change}
-              </button>
+        {/* 다음 모임 희망일 */}
+        <section
+          className="mb-4 rounded-2xl border border-accent-200 bg-accent-50 p-4 shadow-sm"
+          aria-label={PHRASES.desiredDates.cardTitle}
+        >
+          <div className="flex min-w-0 items-start gap-3">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-white text-accent-600 ring-1 ring-accent-200">
+              <CalendarHeart className="size-5" aria-hidden="true" />
             </div>
-          </section>
-        )}
+            <div className="min-w-0 flex-1">
+              <h2 className="text-sm font-bold text-accent-700">{PHRASES.desiredDates.cardTitle}</h2>
+              <p className="mt-0.5 text-xs break-words text-stone-500">
+                {desiredMemberCount > 0
+                  ? PHRASES.desiredDates.cardSubtitle(desiredMemberCount)
+                  : PHRASES.desiredDates.emptyHint}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDesiredDatesOpen(true)}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-accent-200 bg-white px-3 py-1.5 text-xs font-semibold text-accent-700 transition hover:bg-accent-100"
+            >
+              {hasMyDesiredDates ? (
+                <Pencil className="size-3.5" aria-hidden="true" />
+              ) : (
+                <CalendarPlus className="size-3.5" aria-hidden="true" />
+              )}
+              {hasMyDesiredDates ? PHRASES.desiredDates.change : PHRASES.desiredDates.register}
+            </button>
+          </div>
+
+          {topDesiredDates.length > 0 ? (
+            <ol className="mt-3 space-y-1.5" aria-label={PHRASES.desiredDates.rankingLabel}>
+              {topDesiredDates.map((item) => {
+                const isTop = item.names.length === topDesiredDates[0]?.names.length;
+                const dDay = formatDDay(item.date);
+                return (
+                  <li
+                    key={item.date}
+                    className="flex min-w-0 items-start gap-2 rounded-xl bg-white px-3 py-2 ring-1 ring-accent-100"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                        {isTop && (
+                          <span className="shrink-0 rounded-md bg-accent-500 px-1.5 py-px text-[11px] font-bold text-white">
+                            {PHRASES.desiredDates.topBadge}
+                          </span>
+                        )}
+                        <span className="text-sm font-bold text-ink">{formatDesiredDate(item.date)}</span>
+                        {dDay && <span className="text-xs font-semibold text-accent-600">{dDay}</span>}
+                      </div>
+                      <p className="mt-0.5 text-xs break-words text-stone-500">
+                        {PHRASES.desiredDates.voterNames(item.names)}
+                      </p>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-accent-100 px-2 py-0.5 text-xs font-bold text-accent-700">
+                      {PHRASES.desiredDates.voteCount(item.names.length)}
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+          ) : (
+            <p className="mt-3 rounded-xl bg-white/70 px-3 py-3 text-center text-sm text-stone-500">
+              {desiredMemberCount > 0 ? PHRASES.desiredDates.noUpcoming : PHRASES.desiredDates.empty}
+            </p>
+          )}
+        </section>
 
         {/* 요약 · 검색 */}
         <section className="rounded-2xl border border-stone-200/80 bg-white p-4 shadow-sm">
@@ -541,18 +606,6 @@ export default function App() {
               {PHRASES.search.totalPhotos.after}
             </span>
             {filtering && <span className="text-accent-600">{PHRASES.search.resultCount(filtered.length)}</span>}
-            {!nextGathering && (
-              <button
-                type="button"
-                onClick={() => setNextGatheringOpen(true)}
-                className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-accent-200 bg-accent-50 px-3 py-1 text-xs font-semibold text-accent-700 transition hover:bg-accent-100"
-                aria-label={PHRASES.nextGathering.set}
-              >
-                <CalendarPlus className="size-3.5" aria-hidden="true" />
-                <span className="hidden min-[400px]:inline">{PHRASES.nextGathering.set}</span>
-                <span className="min-[400px]:hidden">{PHRASES.nextGathering.setShort}</span>
-              </button>
-            )}
           </div>
 
           <div className="relative mt-3">
@@ -683,7 +736,15 @@ export default function App() {
                   </h2>
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                     {group.items.map((g) => (
-                      <GatheringCard key={g.id} gathering={g} onOpen={(item) => setDetailId(item.id)} />
+                      <GatheringCard
+                        key={g.id}
+                        gathering={g}
+                        me={session.me}
+                        onOpen={(item) => setDetailId(item.id)}
+                        onCommentsChange={handleCommentsChange}
+                        onToast={showToast}
+                        onError={handleError}
+                      />
                     ))}
                   </div>
                 </div>
@@ -781,11 +842,11 @@ export default function App() {
         />
       )}
 
-      {nextGatheringOpen && (
-        <NextGatheringModal
-          nextGathering={nextGathering}
-          onClose={closeNextGathering}
-          onChange={handleNextGatheringChange}
+      {desiredDatesOpen && (
+        <DesiredDatesModal
+          myDates={myDesiredDates}
+          onClose={closeDesiredDates}
+          onSaved={handleDesiredDatesSaved}
           onError={handleError}
           onReportIssue={(targetName) => setReportTarget(targetName)}
         />

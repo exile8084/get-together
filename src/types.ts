@@ -47,6 +47,8 @@ export interface PlaceRating {
 export interface GatheringPlace {
   id: number;
   name: string;
+  /** 대표 장소 여부 (모임마다 정확히 1곳) */
+  isPrimary?: boolean;
   /** 평균 별점 (소수 둘째 자리 반올림, 평가가 없으면 null) */
   averageRating: number | null;
   ratingCount: number;
@@ -59,6 +61,17 @@ export interface GatheringPlaceInput {
   /** 기존 장소 id (새 장소는 생략) */
   id?: number;
   name: string;
+  /** 대표 장소 여부 (지정이 없으면 서버가 첫 번째 장소로 정규화) */
+  isPrimary?: boolean;
+}
+
+export interface GatheringComment {
+  id: number;
+  gatheringId: number;
+  content: string;
+  createdBy: number;
+  createdByName: string;
+  createdAt: string;
 }
 
 export interface Gathering {
@@ -67,9 +80,11 @@ export interface Gathering {
   metAt: string;
   /** 헤어진 시간 `HH:MM` 또는 빈 문자열 */
   endedAt: string;
-  /** 첫 번째 장소명 (하위 호환) */
+  /** 대표 장소명 (하위 호환) */
   place: string;
   places: GatheringPlace[];
+  /** 커멘트 목록 (최신순) */
+  comments: GatheringComment[];
   title: string;
   memo: string;
   attendees: string[];
@@ -111,24 +126,15 @@ export type SessionData =
       hasGeminiKey: boolean;
       /** 관리자에게만 '검토 필요' 개선 요청 수를 제공 (일반 멤버는 0) */
       needsReviewCount: number;
-      /** 다음 모임 예정 정보 (설정되지 않았으면 null) */
-      nextGathering: NextGathering | null;
+      /** 활성 멤버별 다음 모임 희망일 (희망일을 1개 이상 등록한 멤버만) */
+      desiredDates: DesiredDates[];
     };
 
-export interface NextGathering {
-  /** `YYYY-MM-DD` 또는 `YYYY-MM-DDTHH:MM` */
-  scheduledAt: string;
-  place: string;
-  memo: string;
-  updatedByName: string;
-  updatedAt: string;
-}
-
-export interface NextGatheringInput {
-  /** `YYYY-MM-DD` 또는 `YYYY-MM-DDTHH:MM` (빈 문자열이면 예정일 해제) */
-  scheduledAt: string;
-  place: string;
-  memo: string;
+export interface DesiredDates {
+  memberId: number;
+  memberName: string;
+  /** `YYYY-MM-DD` 오름차순 */
+  dates: string[];
 }
 
 export type AuthenticatedSession = Extract<SessionData, { authenticated: true }>;
@@ -139,7 +145,7 @@ export interface GatheringInput {
   metAt: string;
   /** 헤어진 시간 `HH:MM` 또는 빈 문자열 */
   endedAt: string;
-  /** 첫 번째 장소명 */
+  /** 대표 장소명 */
   place: string;
   places: GatheringPlaceInput[];
   title: string;

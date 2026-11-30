@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { Check, Image as ImageIcon, ImagePlus, LoaderCircle, Plus, Undo2, UserPlus, X } from 'lucide-react';
+import { Check, Image as ImageIcon, ImagePlus, LoaderCircle, Plus, Star, Undo2, UserPlus, X } from 'lucide-react';
 import { ApiError, MAX_ORIGINAL_BYTES, createGathering, deletePhoto, getPhotoUrl, updateGathering, uploadPhoto } from '../api';
 import { PHRASES } from '../phrases';
 import type { Gathering, GatheringInput, Member, Photo } from '../types';
@@ -34,20 +34,28 @@ interface PlaceDraft {
   /** 기존 장소 id (새 장소는 undefined) */
   id?: number;
   name: string;
+  /** 대표 장소 여부 */
+  isPrimary: boolean;
 }
 
 let placeSeq = 0;
 
-function newPlaceDraft(name = '', id?: number): PlaceDraft {
+function newPlaceDraft(name = '', id?: number, isPrimary = false): PlaceDraft {
   placeSeq += 1;
-  return id === undefined ? { key: `pl${placeSeq}`, name } : { key: `pl${placeSeq}`, id, name };
+  return id === undefined ? { key: `pl${placeSeq}`, name, isPrimary } : { key: `pl${placeSeq}`, id, name, isPrimary };
+}
+
+/** 대표 장소가 정확히 1곳이 되도록 맞춘다. (지정이 없으면 첫 번째 장소) */
+function normalizePrimary(list: PlaceDraft[]): PlaceDraft[] {
+  const primaryIndex = Math.max(0, list.findIndex((p) => p.isPrimary));
+  return list.map((p, i) => (p.isPrimary === (i === primaryIndex) ? p : { ...p, isPrimary: i === primaryIndex }));
 }
 
 function initialPlaces(gathering: Gathering | null): PlaceDraft[] {
   if (gathering?.places && gathering.places.length > 0) {
-    return gathering.places.map((p) => newPlaceDraft(p.name, p.id));
+    return normalizePrimary(gathering.places.map((p) => newPlaceDraft(p.name, p.id, p.isPrimary === true)));
   }
-  return [newPlaceDraft(gathering?.place ?? '')];
+  return [newPlaceDraft(gathering?.place ?? '', undefined, true)];
 }
 
 function todayString(): string {
@@ -158,7 +166,13 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
   function removePlace(key: string) {
     if (places.length <= 1) return;
     markDirty();
-    setPlaces((prev) => prev.filter((p) => p.key !== key));
+    // 대표 장소를 삭제하면 남은 첫 번째 장소가 대표 장소가 된다
+    setPlaces((prev) => normalizePrimary(prev.filter((p) => p.key !== key)));
+  }
+
+  function setPrimaryPlace(key: string) {
+    markDirty();
+    setPlaces((prev) => prev.map((p) => (p.isPrimary === (p.key === key) ? p : { ...p, isPrimary: p.key === key })));
   }
 
   // ---- 참석자 ----
@@ -267,12 +281,18 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
       setError(PHRASES.form.dateRequired);
       return;
     }
-    const finalPlaces = places
-      .map((p) => ({ id: p.id, name: p.name.trim() }))
-      .filter((p) => p.name !== '')
-      .map((p) => (p.id === undefined ? { name: p.name } : { id: p.id, name: p.name }));
-    const firstPlace = finalPlaces[0];
-    if (!firstPlace) {
+    const filledPlaces = places
+      .map((p) => ({ id: p.id, name: p.name.trim(), isPrimary: p.isPrimary }))
+      .filter((p) => p.name !== '');
+    // 대표로 지정한 장소의 이름이 비어 있으면 남은 첫 번째 장소를 대표 장소로 보낸다
+    const primaryIndex = Math.max(0, filledPlaces.findIndex((p) => p.isPrimary));
+    const finalPlaces = filledPlaces.map((p, i) =>
+      p.id === undefined
+        ? { name: p.name, isPrimary: i === primaryIndex }
+        : { id: p.id, name: p.name, isPrimary: i === primaryIndex },
+    );
+    const primaryPlace = finalPlaces[primaryIndex];
+    if (!primaryPlace) {
       setError(PHRASES.form.placeRequired);
       return;
     }
@@ -284,7 +304,7 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
     const input: GatheringInput = {
       metAt: time ? `${date}T${time.slice(0, 5)}` : date,
       endedAt: endTime ? endTime.slice(0, 5) : '',
-      place: firstPlace.name,
+      place: primaryPlace.name,
       places: finalPlaces,
       title: title.trim(),
       memo: memo.trim(),
@@ -514,6 +534,22 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
                   {places.length > 1 && (
                     <button
                       type="button"
+                      onClick={() => setPrimaryPlace(p.key)}
+                      aria-pressed={p.isPrimary}
+                      aria-label={PHRASES.form.primaryPlaceLabel(index + 1)}
+                      className={`inline-flex h-10 shrink-0 items-center gap-0.5 rounded-xl border px-2 text-xs font-semibold transition ${
+                        p.isPrimary
+                          ? 'border-accent-500 bg-accent-500 text-white shadow-sm'
+                          : 'border-stone-300 bg-white text-stone-500 hover:border-accent-300 hover:text-accent-600'
+                      }`}
+                    >
+                      <Star className={`size-3.5 shrink-0 ${p.isPrimary ? 'fill-current' : ''}`} aria-hidden="true" />
+                      {PHRASES.form.primaryPlace}
+                    </button>
+                  )}
+                  {places.length > 1 && (
+                    <button
+                      type="button"
                       onClick={() => removePlace(p.key)}
                       className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-stone-300 bg-white text-stone-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
                       aria-label={PHRASES.form.placeRemoveLabel(index + 1)}
@@ -525,7 +561,9 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
               ))}
             </ol>
             <div className="mt-2 flex min-w-0 flex-wrap items-center justify-between gap-2">
-              <p className="min-w-0 flex-1 text-xs text-stone-400">{places.length > 1 ? PHRASES.form.placeHint : ''}</p>
+              <p className="min-w-0 flex-1 text-xs text-stone-400">
+                {places.length > 1 ? `${PHRASES.form.placeHint} ${PHRASES.form.primaryPlaceHint}` : ''}
+              </p>
               <button
                 type="button"
                 onClick={addPlace}

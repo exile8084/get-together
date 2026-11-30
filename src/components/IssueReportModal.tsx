@@ -32,13 +32,20 @@ interface IssueReportModalProps {
   onError: (error: unknown) => void;
 }
 
+type ReportType = keyof typeof PHRASES.issueReport.types;
+
+const REPORT_TYPES: ReportType[] = ['bug', 'improvement'];
+
 export default function IssueReportModal({ targetName, onClose, onSubmitted, onError }: IssueReportModalProps) {
+  const [reportType, setReportType] = useState<ReportType>('bug');
   const [content, setContent] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const typePhrases = PHRASES.issueReport.types[reportType];
 
   // 전송 시 붙는 접두어를 포함해도 서버 한도를 넘지 않도록 입력 길이를 제한한다
-  const maxInputLength = MAX_CONTENT_LEN - Array.from(PHRASES.issueReport.formatContent(targetName, '')).length;
+  const maxInputLength =
+    MAX_CONTENT_LEN - Array.from(PHRASES.issueReport.formatContent(typePhrases.label, targetName, '')).length;
 
   function requestClose() {
     if (saving) return;
@@ -65,14 +72,19 @@ export default function IssueReportModal({ targetName, onClose, onSubmitted, onE
     if (saving) return;
     const trimmed = content.trim();
     if (trimmed === '') {
-      setError(PHRASES.issueReport.contentRequired);
+      setError(typePhrases.contentRequired);
       return;
     }
     setSaving(true);
     setError('');
     try {
-      const title = Array.from(PHRASES.issueReport.formatTitle(targetName)).slice(0, MAX_TITLE_LEN).join('');
-      const feedback = await createFeedback(title, PHRASES.issueReport.formatContent(targetName, trimmed));
+      const title = Array.from(PHRASES.issueReport.formatTitle(typePhrases.label, targetName))
+        .slice(0, MAX_TITLE_LEN)
+        .join('');
+      const feedback = await createFeedback(
+        title,
+        PHRASES.issueReport.formatContent(typePhrases.label, targetName, trimmed),
+      );
       onSubmitted(feedback);
       onClose();
     } catch (err) {
@@ -118,12 +130,39 @@ export default function IssueReportModal({ targetName, onClose, onSubmitted, onE
             <p className="inline-block max-w-full rounded-full bg-white px-2.5 py-0.5 text-xs font-semibold break-words ring-1 ring-accent-200">
               {PHRASES.issueReport.targetBadge(targetName)}
             </p>
-            <p className="mt-1.5">{PHRASES.issueReport.targetGuide}</p>
+            <p className="mt-1.5">{typePhrases.guide}</p>
+          </div>
+
+          <div
+            className="grid grid-cols-2 gap-1 rounded-xl bg-stone-200/60 p-1"
+            role="group"
+            aria-label={PHRASES.issueReport.typeGroupLabel}
+          >
+            {REPORT_TYPES.map((type) => {
+              const active = reportType === type;
+              return (
+                <button
+                  key={type}
+                  type="button"
+                  onClick={() => {
+                    setReportType(type);
+                    setError('');
+                  }}
+                  disabled={saving}
+                  aria-pressed={active}
+                  className={`min-w-0 truncate rounded-lg px-3 py-2 text-sm font-semibold transition disabled:opacity-60 ${
+                    active ? 'bg-white text-accent-700 shadow-sm' : 'text-stone-500 hover:text-stone-700'
+                  }`}
+                >
+                  {PHRASES.issueReport.types[type].label}
+                </button>
+              );
+            })}
           </div>
 
           <div>
             <label htmlFor="issue-report-content" className="mb-1.5 block text-sm font-semibold text-stone-700">
-              {PHRASES.issueReport.contentLabel} <span className="text-accent-500">{PHRASES.common.required}</span>
+              {typePhrases.contentLabel} <span className="text-accent-500">{PHRASES.common.required}</span>
             </label>
             <textarea
               id="issue-report-content"
@@ -133,7 +172,7 @@ export default function IssueReportModal({ targetName, onClose, onSubmitted, onE
               maxLength={maxInputLength}
               value={content}
               onChange={(e) => setContent(e.target.value)}
-              placeholder={PHRASES.issueReport.contentPlaceholder}
+              placeholder={typePhrases.contentPlaceholder}
               className="w-full min-w-0 resize-y rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-base leading-relaxed text-ink outline-none transition placeholder:text-stone-400 focus:border-accent-400 focus:ring-4 focus:ring-accent-100 disabled:bg-stone-100"
               disabled={saving}
             />
@@ -168,7 +207,7 @@ export default function IssueReportModal({ targetName, onClose, onSubmitted, onE
             ) : (
               <Send className="size-4" aria-hidden="true" />
             )}
-            {saving ? PHRASES.issueReport.submitting : PHRASES.issueReport.submit}
+            {saving ? PHRASES.issueReport.submitting : typePhrases.submit}
           </button>
         </div>
       </form>

@@ -4,14 +4,14 @@ import { createAvatarBlob, createOptimizedThumb } from './imageUtils';
 import { PHRASES } from './phrases';
 import type {
   ChatMessage,
+  DesiredDates,
   Feedback,
   FeedbackStatus,
   Gathering,
+  GatheringComment,
   GatheringInput,
   Member,
   MemberUpdateInput,
-  NextGathering,
-  NextGatheringInput,
   Photo,
   SessionData,
 } from './types';
@@ -117,10 +117,21 @@ export async function ratePlace(placeId: number, rating: number | null): Promise
   return data.gathering;
 }
 
-/** 다음 모임 예정일을 저장한다. `scheduledAt`이 빈 문자열이면 해제하고 null을 돌려준다. */
-export async function updateNextGathering(input: NextGatheringInput): Promise<NextGathering | null> {
-  const data = await request<{ ok: true; nextGathering: NextGathering | null }>('update_next_gathering', input);
-  return data.nextGathering;
+/** 모임 커멘트를 등록한다. (1~500자) */
+export async function createComment(gatheringId: number, content: string): Promise<GatheringComment> {
+  const data = await request<{ ok: true; comment: GatheringComment }>('create_comment', { gatheringId, content });
+  return data.comment;
+}
+
+/** 모임 커멘트를 삭제한다. (작성자 본인 또는 관리자) */
+export async function deleteComment(id: number): Promise<void> {
+  await request<{ ok: true }>('delete_comment', { id });
+}
+
+/** 내 다음 모임 희망일(`YYYY-MM-DD` 목록)을 저장하고 전체 희망일 목록을 돌려준다. 빈 배열이면 등록을 해제한다. */
+export async function updateMyDesiredDates(dates: string[]): Promise<DesiredDates[]> {
+  const data = await request<{ ok: true; desiredDates: DesiredDates[] }>('update_my_desired_dates', { dates });
+  return data.desiredDates;
 }
 
 // ---------------------------------------------------------------------------
