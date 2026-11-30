@@ -489,10 +489,10 @@ ${plan}
 
 function buildCommitMessage(feedback, { commitTitle, commitBullets }, files) {
   const oneLine = (value) => String(value).replace(/\s+/g, ' ').trim();
+  const hasBackend = files.some((file) => ALLOWED_BACKEND_FILES.has(file));
+  const hasFrontend = files.some((file) => file.startsWith('src/'));
   let title = oneLine(commitTitle).slice(0, 100);
   if (!/^(Update|Add) .+?: \S/.test(title)) {
-    const hasBackend = files.some((file) => ALLOWED_BACKEND_FILES.has(file));
-    const hasFrontend = files.some((file) => file.startsWith('src/'));
     const scope = hasBackend ? (hasFrontend ? 'api, src/' : 'api') : 'src/';
     title = `Update ${scope}: ${oneLine(feedback.title).slice(0, 60)}`;
   }
@@ -500,7 +500,10 @@ function buildCommitMessage(feedback, { commitTitle, commitBullets }, files) {
     .map((item) => oneLine(item).replace(/^[-*]\s*/, '').slice(0, 200))
     .filter(Boolean)
     .map((item) => `- ${item}`);
-  if (bullets.length === 0) bullets.push(`- 개선 요청 #${feedback.id} 반영을 위한 화면 코드 수정`);
+  if (bullets.length === 0) {
+    const target = hasBackend ? (hasFrontend ? 'API 및 화면' : 'API') : '화면';
+    bullets.push(`- 개선 요청 #${feedback.id} 반영을 위한 ${target} 코드 수정`);
+  }
   return { title, body: bullets.join('\n') };
 }
 
