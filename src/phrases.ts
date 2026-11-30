@@ -178,6 +178,7 @@ export const PHRASES = {
 
   // 모임 상세
   detail: {
+    title: '모임 상세',
     photos: '사진',
     addPhotos: '사진 추가',
     uploading: (current: number, total: number) => `업로드 중 (${current}/${total})`,
@@ -309,6 +310,25 @@ export const PHRASES = {
     attendCount: (count: number) => `모임 ${count}회 참석`,
     birthdayDate: (month: number, day: number) => `${month}월 ${day}일`,
     birthday: (date: string) => `${date} 생일`,
+  },
+
+  // 화면별 오류 신고
+  issueReport: {
+    buttonLabel: '오류 신고',
+    buttonTitle: '이 화면의 오류 신고',
+    modalTitle: '오류 신고',
+    targetBadge: (target: string) => `대상 화면: ${target}`,
+    targetGuide: '이 화면에서 겪은 오류를 알려주세요. 개선 요청 목록에 등록됩니다.',
+    settingsTarget: (tab: string) => `설정 - ${tab}`,
+    contentLabel: '오류 내용',
+    contentPlaceholder: '어떤 상황에서 어떤 문제가 생겼는지 간단히 적어주세요.',
+    submit: '신고 등록',
+    submitting: '등록 중...',
+    contentRequired: '오류 내용을 입력해 주세요.',
+    submitted: '오류 신고를 등록했습니다.',
+    submitFailed: '오류 신고 등록에 실패했습니다.',
+    formatTitle: (target: string) => `[${target}] 오류 신고`,
+    formatContent: (target: string, body: string) => `[${target} 화면 오류 신고]\n${body}`,
   },
 
   // 설정 - 공통·내 계정

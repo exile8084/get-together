@@ -5,6 +5,7 @@ import { ApiError, sendAiChat } from '../api';
 import { PHRASES } from '../phrases';
 import type { ChatMessage } from '../types';
 import AiIcon from './AiIcon';
+import { ReportIssueButton } from './IssueReportModal';
 
 interface AiChatModalProps {
   hasGeminiKey: boolean;
@@ -12,6 +13,8 @@ interface AiChatModalProps {
   onClose: () => void;
   onOpenSettings: () => void;
   onError: (error: unknown) => void;
+  /** 헤더의 오류 신고 버튼을 눌렀을 때 */
+  onReportIssue: (targetName: string) => void;
 }
 
 // 서버 검증 한도와 동일
@@ -31,7 +34,7 @@ function toRequestHistory(messages: ChatMessage[]): ChatMessage[] {
   }));
 }
 
-export default function AiChatModal({ hasGeminiKey, isAdmin, onClose, onOpenSettings, onError }: AiChatModalProps) {
+export default function AiChatModal({ hasGeminiKey, isAdmin, onClose, onOpenSettings, onError, onReportIssue }: AiChatModalProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState('');
   const [loading, setLoading] = useState(false);
@@ -140,6 +143,7 @@ export default function AiChatModal({ hasGeminiKey, isAdmin, onClose, onOpenSett
                 {PHRASES.aiChat.reset}
               </button>
             )}
+            <ReportIssueButton onClick={() => onReportIssue(PHRASES.aiChat.title)} />
             <button
               type="button"
               onClick={onClose}

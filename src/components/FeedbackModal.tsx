@@ -4,6 +4,7 @@ import { Bot, CircleAlert, LoaderCircle, RefreshCw, Send, Trash2, X } from 'luci
 import { ApiError, createFeedback, deleteFeedback, getFeedbacks, updateFeedbackStatus } from '../api';
 import { PHRASES } from '../phrases';
 import type { Feedback, FeedbackStatus, Me } from '../types';
+import { ReportIssueButton } from './IssueReportModal';
 
 interface FeedbackModalProps {
   me: Me;
@@ -12,6 +13,10 @@ interface FeedbackModalProps {
   onError: (error: unknown) => void;
   /** 목록이 갱신될 때마다 '검토 필요' 요청 수를 알린다 (관리자 헤더 배지 동기화용) */
   onNeedsReviewCountChange?: (count: number) => void;
+  /** 헤더의 오류 신고 버튼을 눌렀을 때 */
+  onReportIssue: (targetName: string) => void;
+  /** 이 창이 열린 동안 오류 신고로 새로 등록된 요청 (목록에 바로 반영) */
+  latestFeedback: Feedback | null;
 }
 
 const MAX_TITLE_LEN = 80;
@@ -51,6 +56,8 @@ export default function FeedbackModal({
   onToast,
   onError,
   onNeedsReviewCountChange,
+  onReportIssue,
+  latestFeedback,
 }: FeedbackModalProps) {
   const [feedbacks, setFeedbacks] = useState<Feedback[]>([]);
   const [loading, setLoading] = useState(true);
@@ -80,6 +87,15 @@ export default function FeedbackModal({
   useEffect(() => {
     void loadFeedbacks();
   }, [loadFeedbacks]);
+
+  // 오류 신고로 등록된 요청을 목록에 한 번만 반영한다 (불러오는 중이면 끝난 뒤에 반영)
+  const mergedIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!latestFeedback || loading || mergedIdRef.current === latestFeedback.id) return;
+    mergedIdRef.current = latestFeedback.id;
+    mutationVersionRef.current += 1;
+    setFeedbacks((prev) => (prev.some((f) => f.id === latestFeedback.id) ? prev : [latestFeedback, ...prev]));
+  }, [latestFeedback, loading]);
 
   const hasActive = feedbacks.some(
     (f) => f.status === 'open' || f.status === 'reviewing' || f.status === 'in_progress',
@@ -213,22 +229,25 @@ export default function FeedbackModal({
       aria-labelledby="feedback-title"
     >
       <div className="animate-sheet-in flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-paper shadow-xl sm:rounded-3xl">
-        <div className="flex items-center justify-between gap-3 border-b border-stone-200 bg-white px-4 py-3.5 sm:px-6">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-stone-200 bg-white px-4 py-3.5 sm:px-6">
           <h2 id="feedback-title" className="text-lg font-bold text-ink">
             {PHRASES.feedback.title}
           </h2>
-          <button
-            type="button"
-            onClick={requestClose}
-            disabled={saving}
-            className="-mr-1 flex size-9 shrink-0 items-center justify-center rounded-full text-stone-500 transition hover:bg-stone-100 disabled:opacity-40"
-            aria-label={PHRASES.common.close}
-          >
-            <X className="size-5" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <ReportIssueButton onClick={() => onReportIssue(PHRASES.feedback.title)} />
+            <button
+              type="button"
+              onClick={requestClose}
+              disabled={saving}
+              className="-mr-1 flex size-9 shrink-0 items-center justify-center rounded-full text-stone-500 transition hover:bg-stone-100 disabled:opacity-40"
+              aria-label={PHRASES.common.close}
+            >
+              <X className="size-5" />
+            </button>
+          </div>
         </div>
 
-        <div className="scrollbar-thin flex-1 space-y-4 overflow-x-hidden overflow-y-auto px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-5">
+        <div className="scrollbar-thin min-h-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-5">
           <p className="rounded-2xl border border-accent-200 bg-accent-50 p-3.5 text-sm leading-relaxed text-accent-700">
             {PHRASES.feedback.intro}
           </p>

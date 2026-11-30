@@ -3,6 +3,7 @@ import { UserRound, X } from 'lucide-react';
 import { getAvatarUrl } from '../api';
 import { PHRASES } from '../phrases';
 import type { Gathering, Me, Member } from '../types';
+import { ReportIssueButton } from './IssueReportModal';
 
 /** `YYYY-MM-DD` → `M월 D일` (형식이 다르면 빈 문자열) */
 function formatBirthday(birthday: string): string {
@@ -15,9 +16,11 @@ interface MemberListModalProps {
   members: Member[];
   gatherings: Gathering[];
   onClose: () => void;
+  /** 헤더의 오류 신고 버튼을 눌렀을 때 */
+  onReportIssue: (targetName: string) => void;
 }
 
-export default function MemberListModal({ me, members, gatherings, onClose }: MemberListModalProps) {
+export default function MemberListModal({ me, members, gatherings, onClose, onReportIssue }: MemberListModalProps) {
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.key === 'Escape') onClose();
@@ -50,22 +53,25 @@ export default function MemberListModal({ me, members, gatherings, onClose }: Me
       aria-labelledby="member-list-title"
     >
       <div className="animate-sheet-in flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-paper shadow-xl sm:rounded-3xl">
-        <div className="flex items-center justify-between gap-3 border-b border-stone-200 bg-white px-4 py-3.5 sm:px-6">
-          <h2 id="member-list-title" className="flex items-baseline gap-2 text-lg font-bold text-ink">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-stone-200 bg-white px-4 py-3.5 sm:px-6">
+          <h2 id="member-list-title" className="flex min-w-0 items-baseline gap-2 text-lg font-bold text-ink">
             {PHRASES.memberList.title}
             <span className="text-xs font-medium text-stone-400">{PHRASES.common.countPeople(activeMembers.length)}</span>
           </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="-mr-1 flex size-9 shrink-0 items-center justify-center rounded-full text-stone-500 transition hover:bg-stone-100"
-            aria-label={PHRASES.common.close}
-          >
-            <X className="size-5" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <ReportIssueButton onClick={() => onReportIssue(PHRASES.memberList.title)} />
+            <button
+              type="button"
+              onClick={onClose}
+              className="-mr-1 flex size-9 shrink-0 items-center justify-center rounded-full text-stone-500 transition hover:bg-stone-100"
+              aria-label={PHRASES.common.close}
+            >
+              <X className="size-5" />
+            </button>
+          </div>
         </div>
 
-        <div className="scrollbar-thin flex-1 overflow-x-hidden overflow-y-auto px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-5">
+        <div className="scrollbar-thin min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-5">
           <ul className="space-y-2.5">
             {activeMembers.map((member) => (
               <li key={member.id}>

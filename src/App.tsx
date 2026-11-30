@@ -27,12 +27,13 @@ import FeedbackModal from './components/FeedbackModal';
 import GatheringCard, { formatMetAt } from './components/GatheringCard';
 import GatheringDetailModal from './components/GatheringDetailModal';
 import GatheringFormModal from './components/GatheringFormModal';
+import IssueReportModal from './components/IssueReportModal';
 import LoginView from './components/LoginView';
 import MemberListModal from './components/MemberListModal';
 import NextGatheringModal from './components/NextGatheringModal';
 import SettingsModal from './components/SettingsModal';
 import { PHRASES } from './phrases';
-import type { AuthenticatedSession, Gathering, NextGathering } from './types';
+import type { AuthenticatedSession, Feedback, Gathering, NextGathering } from './types';
 
 type ToastType = 'success' | 'error';
 
@@ -83,6 +84,9 @@ export default function App() {
   const [aiOpen, setAiOpen] = useState(false);
   const [nextGatheringOpen, setNextGatheringOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'account' | 'admin'>('account');
+  /** 오류 신고 대상 모달 이름 (null이면 신고 창 닫힘) */
+  const [reportTarget, setReportTarget] = useState<string | null>(null);
+  const [latestFeedback, setLatestFeedback] = useState<Feedback | null>(null);
 
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastSeq = useRef(0);
@@ -105,6 +109,8 @@ export default function App() {
     setMembersOpen(false);
     setAiOpen(false);
     setNextGatheringOpen(false);
+    setReportTarget(null);
+    setLatestFeedback(null);
     setSearch('');
     setSelectedMembers([]);
   }, []);
@@ -180,7 +186,14 @@ export default function App() {
 
   // ---- 모달이 열려 있으면 배경 스크롤 잠금 ----
   const anyModalOpen =
-    detailId !== null || form !== null || settingsOpen || feedbackOpen || membersOpen || aiOpen || nextGatheringOpen;
+    detailId !== null ||
+    form !== null ||
+    settingsOpen ||
+    feedbackOpen ||
+    membersOpen ||
+    aiOpen ||
+    nextGatheringOpen ||
+    reportTarget !== null;
   useEffect(() => {
     if (!anyModalOpen) return;
     const prev = document.body.style.overflow;
@@ -260,10 +273,14 @@ export default function App() {
 
   const closeDetail = useCallback(() => setDetailId(null), []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
-  const closeFeedback = useCallback(() => setFeedbackOpen(false), []);
+  const closeFeedback = useCallback(() => {
+    setFeedbackOpen(false);
+    setLatestFeedback(null);
+  }, []);
   const closeMembers = useCallback(() => setMembersOpen(false), []);
   const closeAi = useCallback(() => setAiOpen(false), []);
   const closeNextGathering = useCallback(() => setNextGatheringOpen(false), []);
+  const closeReport = useCallback(() => setReportTarget(null), []);
 
   const handleNextGatheringChange = useCallback(
     (nextGathering: NextGathering | null, message: string) => {
@@ -690,6 +707,7 @@ export default function App() {
           }}
           onToast={showToast}
           onError={handleError}
+          onReportIssue={(targetName) => setReportTarget(targetName)}
         />
       )}
 
@@ -705,6 +723,7 @@ export default function App() {
             showToast(message, type);
           }}
           onError={handleError}
+          onReportIssue={(targetName) => setReportTarget(targetName)}
         />
       )}
 
@@ -721,6 +740,7 @@ export default function App() {
           onMembersChanged={refreshMembers}
           onToast={showToast}
           onError={handleError}
+          onReportIssue={(targetName) => setReportTarget(targetName)}
         />
       )}
 
@@ -731,6 +751,8 @@ export default function App() {
           onToast={showToast}
           onError={handleError}
           onNeedsReviewCountChange={handleNeedsReviewCountChange}
+          onReportIssue={(targetName) => setReportTarget(targetName)}
+          latestFeedback={latestFeedback}
         />
       )}
 
@@ -740,6 +762,7 @@ export default function App() {
           members={session.members}
           gatherings={gatherings}
           onClose={closeMembers}
+          onReportIssue={(targetName) => setReportTarget(targetName)}
         />
       )}
 
@@ -754,6 +777,7 @@ export default function App() {
             setSettingsOpen(true);
           }}
           onError={handleError}
+          onReportIssue={(targetName) => setReportTarget(targetName)}
         />
       )}
 
@@ -762,6 +786,19 @@ export default function App() {
           nextGathering={nextGathering}
           onClose={closeNextGathering}
           onChange={handleNextGatheringChange}
+          onError={handleError}
+          onReportIssue={(targetName) => setReportTarget(targetName)}
+        />
+      )}
+
+      {reportTarget !== null && (
+        <IssueReportModal
+          targetName={reportTarget}
+          onClose={closeReport}
+          onSubmitted={(feedback) => {
+            if (feedbackOpen) setLatestFeedback(feedback);
+            showToast(PHRASES.issueReport.submitted);
+          }}
           onError={handleError}
         />
       )}

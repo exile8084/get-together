@@ -4,6 +4,7 @@ import { Trash2, X } from 'lucide-react';
 import { ApiError, updateNextGathering } from '../api';
 import { PHRASES } from '../phrases';
 import type { NextGathering, NextGatheringInput } from '../types';
+import { ReportIssueButton } from './IssueReportModal';
 
 interface NextGatheringModalProps {
   /** 현재 설정된 다음 모임 예정 정보 (없으면 새로 설정) */
@@ -11,6 +12,8 @@ interface NextGatheringModalProps {
   onClose: () => void;
   onChange: (nextGathering: NextGathering | null, message: string) => void;
   onError: (error: unknown) => void;
+  /** 헤더의 오류 신고 버튼을 눌렀을 때 */
+  onReportIssue: (targetName: string) => void;
 }
 
 const MAX_PLACE_LEN = 100;
@@ -22,7 +25,7 @@ function splitScheduledAt(scheduledAt: string): { date: string; time: string } {
   return { date: m[1] ?? '', time: m[2] ?? '' };
 }
 
-export default function NextGatheringModal({ nextGathering, onClose, onChange, onError }: NextGatheringModalProps) {
+export default function NextGatheringModal({ nextGathering, onClose, onChange, onError, onReportIssue }: NextGatheringModalProps) {
   const isEdit = nextGathering !== null;
   const initial = useMemo(() => splitScheduledAt(nextGathering?.scheduledAt ?? ''), [nextGathering]);
 
@@ -122,25 +125,30 @@ export default function NextGatheringModal({ nextGathering, onClose, onChange, o
         noValidate
         className="animate-sheet-in flex max-h-[94dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl bg-paper shadow-xl sm:rounded-3xl"
       >
-        <div className="flex items-center justify-between gap-3 border-b border-stone-200 bg-white px-4 py-3.5 sm:px-6">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-stone-200 bg-white px-4 py-3.5 sm:px-6">
           <h2 id="next-gathering-title" className="min-w-0 truncate text-lg font-bold text-ink">
             {isEdit ? PHRASES.nextGathering.modalTitleEdit : PHRASES.nextGathering.modalTitleSet}
           </h2>
-          <button
-            type="button"
-            onClick={requestClose}
-            disabled={saving}
-            className="-mr-1 flex size-9 shrink-0 items-center justify-center rounded-full text-stone-500 transition hover:bg-stone-100 disabled:opacity-40"
-            aria-label={PHRASES.common.close}
-          >
-            <X className="size-5" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <ReportIssueButton
+              onClick={() =>
+                onReportIssue(isEdit ? PHRASES.nextGathering.modalTitleEdit : PHRASES.nextGathering.modalTitleSet)
+              }
+            />
+            <button
+              type="button"
+              onClick={requestClose}
+              disabled={saving}
+              className="-mr-1 flex size-9 shrink-0 items-center justify-center rounded-full text-stone-500 transition hover:bg-stone-100 disabled:opacity-40"
+              aria-label={PHRASES.common.close}
+            >
+              <X className="size-5" />
+            </button>
+          </div>
         </div>
 
-        <fieldset
-          disabled={saving}
-          className="scrollbar-thin min-w-0 flex-1 space-y-5 overflow-x-hidden overflow-y-auto px-4 py-4 sm:px-6 sm:py-5"
-        >
+        <div className="scrollbar-thin min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5">
+        <fieldset disabled={saving} className="min-w-0 space-y-5">
           {/* 일시 */}
           <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2">
             <div className="min-w-0">
@@ -243,8 +251,9 @@ export default function NextGatheringModal({ nextGathering, onClose, onChange, o
             </p>
           )}
         </fieldset>
+        </div>
 
-        <div className="flex items-center gap-2 border-t border-stone-200 bg-white px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
+        <div className="flex shrink-0 items-center gap-2 border-t border-stone-200 bg-white px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
           {isEdit ? (
             <button
               type="button"

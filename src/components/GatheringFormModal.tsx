@@ -4,6 +4,7 @@ import { Check, Image as ImageIcon, ImagePlus, LoaderCircle, Plus, Undo2, UserPl
 import { ApiError, MAX_ORIGINAL_BYTES, createGathering, deletePhoto, getPhotoUrl, updateGathering, uploadPhoto } from '../api';
 import { PHRASES } from '../phrases';
 import type { Gathering, GatheringInput, Member, Photo } from '../types';
+import { ReportIssueButton } from './IssueReportModal';
 
 interface GatheringFormModalProps {
   /** 수정할 모임 (없으면 새 모임 작성) */
@@ -12,6 +13,8 @@ interface GatheringFormModalProps {
   onClose: () => void;
   onSaved: (gathering: Gathering, message: string, type: 'success' | 'error') => void;
   onError: (error: unknown) => void;
+  /** 헤더의 오류 신고 버튼을 눌렀을 때 */
+  onReportIssue: (targetName: string) => void;
 }
 
 interface PendingFile {
@@ -72,7 +75,7 @@ function addUnique(list: string[], items: string[], maxLen: number): string[] {
 
 let pendingSeq = 0;
 
-export default function GatheringFormModal({ gathering, members, onClose, onSaved, onError }: GatheringFormModalProps) {
+export default function GatheringFormModal({ gathering, members, onClose, onSaved, onError, onReportIssue }: GatheringFormModalProps) {
   const isEdit = gathering !== null;
   const initial = useMemo(() => splitMetAt(gathering?.metAt ?? ''), [gathering]);
 
@@ -367,27 +370,30 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
       <form
         onSubmit={handleSubmit}
         noValidate
-        className="animate-sheet-in flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-paper shadow-xl sm:rounded-3xl"
+        className="animate-sheet-in flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-paper shadow-xl sm:max-h-[min(94dvh,calc(100dvh-2rem))] sm:rounded-3xl"
       >
-        <div className="flex items-center justify-between gap-3 border-b border-stone-200 bg-white px-4 py-3.5 sm:px-6">
-          <h2 id="gathering-form-title" className="text-lg font-bold text-ink">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-stone-200 bg-white px-4 py-3.5 sm:px-6">
+          <h2 id="gathering-form-title" className="min-w-0 truncate text-lg font-bold text-ink">
             {isEdit ? PHRASES.form.titleEdit : PHRASES.form.titleCreate}
           </h2>
-          <button
-            type="button"
-            onClick={requestClose}
-            disabled={saving}
-            className="-mr-1 flex size-9 items-center justify-center rounded-full text-stone-500 transition hover:bg-stone-100 disabled:opacity-40"
-            aria-label={PHRASES.common.close}
-          >
-            <X className="size-5" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <ReportIssueButton
+              onClick={() => onReportIssue(isEdit ? PHRASES.form.titleEdit : PHRASES.form.titleCreate)}
+            />
+            <button
+              type="button"
+              onClick={requestClose}
+              disabled={saving}
+              className="-mr-1 flex size-9 items-center justify-center rounded-full text-stone-500 transition hover:bg-stone-100 disabled:opacity-40"
+              aria-label={PHRASES.common.close}
+            >
+              <X className="size-5" />
+            </button>
+          </div>
         </div>
 
-        <fieldset
-          disabled={saving}
-          className="scrollbar-thin min-w-0 flex-1 space-y-5 overflow-x-hidden overflow-y-auto px-4 py-4 sm:px-6 sm:py-5"
-        >
+        <div className="scrollbar-thin min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5">
+        <fieldset disabled={saving} className="min-w-0 space-y-5">
           {/* 일시 */}
           <div className="space-y-3">
             <div className="min-w-0">
@@ -790,8 +796,9 @@ export default function GatheringFormModal({ gathering, members, onClose, onSave
             </p>
           )}
         </fieldset>
+        </div>
 
-        <div className="flex items-center gap-2 border-t border-stone-200 bg-white px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
+        <div className="flex shrink-0 items-center gap-2 border-t border-stone-200 bg-white px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
           {saving ? (
             <p className="flex min-w-0 flex-1 items-center gap-2 text-sm text-stone-600" aria-live="polite">
               <LoaderCircle className="size-4 shrink-0 animate-spin text-accent-500" aria-hidden="true" />

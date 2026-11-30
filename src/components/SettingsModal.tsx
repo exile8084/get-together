@@ -30,6 +30,7 @@ import {
 import { PHRASES } from '../phrases';
 import type { Me, Member } from '../types';
 import AiIcon from './AiIcon';
+import { ReportIssueButton } from './IssueReportModal';
 
 interface SettingsModalProps {
   me: Me;
@@ -45,6 +46,8 @@ interface SettingsModalProps {
   onMembersChanged: () => Promise<void>;
   onToast: (message: string, type?: 'success' | 'error') => void;
   onError: (error: unknown) => void;
+  /** 헤더의 오류 신고 버튼을 눌렀을 때 */
+  onReportIssue: (targetName: string) => void;
 }
 
 type Tab = 'account' | 'admin';
@@ -71,8 +74,10 @@ export default function SettingsModal({
   onMembersChanged,
   onToast,
   onError,
+  onReportIssue,
 }: SettingsModalProps) {
   const [tab, setTab] = useState<Tab>(initialTab);
+  const currentTabLabel = tab === 'account' || !me.isAdmin ? PHRASES.settings.tabAccount : PHRASES.settings.tabAdmin;
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -93,19 +98,24 @@ export default function SettingsModal({
       aria-labelledby="settings-title"
     >
       <div className="animate-sheet-in flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-paper shadow-xl sm:rounded-3xl">
-        <div className="border-b border-stone-200 bg-white px-4 pt-3.5 sm:px-6">
+        <div className="shrink-0 border-b border-stone-200 bg-white px-4 pt-3.5 sm:px-6">
           <div className="flex items-center justify-between gap-3">
             <h2 id="settings-title" className="text-lg font-bold text-ink">
               {PHRASES.settings.title}
             </h2>
-            <button
-              type="button"
-              onClick={onClose}
-              className="-mr-1 flex size-9 items-center justify-center rounded-full text-stone-500 transition hover:bg-stone-100"
-              aria-label={PHRASES.common.close}
-            >
-              <X className="size-5" />
-            </button>
+            <div className="flex shrink-0 items-center gap-1">
+              <ReportIssueButton
+                onClick={() => onReportIssue(PHRASES.issueReport.settingsTarget(currentTabLabel))}
+              />
+              <button
+                type="button"
+                onClick={onClose}
+                className="-mr-1 flex size-9 items-center justify-center rounded-full text-stone-500 transition hover:bg-stone-100"
+                aria-label={PHRASES.common.close}
+              >
+                <X className="size-5" />
+              </button>
+            </div>
           </div>
           {me.isAdmin && (
             <div className="mt-2 flex gap-1" role="tablist">
@@ -135,7 +145,7 @@ export default function SettingsModal({
           {!me.isAdmin && <div className="h-3" />}
         </div>
 
-        <div className="scrollbar-thin flex-1 space-y-4 overflow-x-hidden overflow-y-auto px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-5">
+        <div className="scrollbar-thin min-h-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-5">
           {tab === 'account' || !me.isAdmin ? (
             <AccountSection me={me} onMembersChanged={onMembersChanged} onToast={onToast} onError={onError} />
           ) : (

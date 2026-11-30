@@ -20,6 +20,7 @@ import { ApiError, deleteGathering, deletePhoto, getPhotoUrl, ratePlace, uploadP
 import { PHRASES } from '../phrases';
 import type { Gathering, GatheringPlace, Photo } from '../types';
 import { formatMetAt } from './GatheringCard';
+import { ReportIssueButton } from './IssueReportModal';
 import StarRating, { formatRating } from './StarRating';
 
 interface GatheringDetailModalProps {
@@ -30,6 +31,8 @@ interface GatheringDetailModalProps {
   onDeleted: (id: number) => void;
   onToast: (message: string, type?: 'success' | 'error') => void;
   onError: (error: unknown) => void;
+  /** 헤더의 오류 신고 버튼을 눌렀을 때 */
+  onReportIssue: (targetName: string) => void;
 }
 
 export function formatFileSize(bytes: number): string {
@@ -60,6 +63,7 @@ export default function GatheringDetailModal({
   onDeleted,
   onToast,
   onError,
+  onReportIssue,
 }: GatheringDetailModalProps) {
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [upload, setUpload] = useState<UploadState | null>(null);
@@ -180,7 +184,7 @@ export default function GatheringDetailModal({
     >
       <div className="animate-sheet-in flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-paper shadow-xl sm:rounded-3xl">
         {/* 헤더 */}
-        <div className="flex items-start gap-3 border-b border-stone-200 bg-white px-4 py-3.5 sm:px-6">
+        <div className="flex shrink-0 items-start gap-3 border-b border-stone-200 bg-white px-4 py-3.5 sm:px-6">
           <div className="min-w-0 flex-1">
             <p className="flex items-start gap-1.5 text-xs font-medium text-accent-600">
               <CalendarDays className="mt-px size-3.5 shrink-0" aria-hidden="true" />
@@ -190,19 +194,22 @@ export default function GatheringDetailModal({
               {gathering.title || gathering.place}
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={busy}
-            className="-mr-1 flex size-9 shrink-0 items-center justify-center rounded-full text-stone-500 transition hover:bg-stone-100 disabled:opacity-40"
-            aria-label={PHRASES.common.close}
-          >
-            <X className="size-5" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <ReportIssueButton onClick={() => onReportIssue(PHRASES.detail.title)} />
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={busy}
+              className="-mr-1 flex size-9 shrink-0 items-center justify-center rounded-full text-stone-500 transition hover:bg-stone-100 disabled:opacity-40"
+              aria-label={PHRASES.common.close}
+            >
+              <X className="size-5" />
+            </button>
+          </div>
         </div>
 
         {/* 본문 */}
-        <div className="scrollbar-thin flex-1 overflow-x-hidden overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
+        <div className="scrollbar-thin min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5">
           <section className="space-y-3 rounded-2xl border border-stone-200/80 bg-white p-4">
             {places.length === 0 && (
               <p className="flex items-start gap-2 text-sm text-stone-700">
@@ -447,7 +454,7 @@ export default function GatheringDetailModal({
         </div>
 
         {/* 하단 버튼 */}
-        <div className="flex gap-2 border-t border-stone-200 bg-white px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
+        <div className="flex shrink-0 gap-2 border-t border-stone-200 bg-white px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
           <button
             type="button"
             onClick={handleDeleteGathering}
