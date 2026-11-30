@@ -16,6 +16,7 @@ const DEFAULT_ADMIN_NAME = '관리자';
 const DEFAULT_ADMIN_PASSWORD = 'admin1234';
 const GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
 const GEMINI_TIMEOUT = 45; // 초
+const FEEDBACK_TITLE_TIMEOUT = 10; // 초 (개선 요청 제목 자동 생성 전용)
 const MAX_GEMINI_KEY_LEN = 200;
 const MAX_CHAT_MESSAGES = 20;
 const MAX_CHAT_TEXT_LEN = 2000;
@@ -1041,6 +1042,10 @@ function read_places($data)
     $out = [];
     $seenIds = [];
     foreach ($v as $item) {
+        // json_body()는 중첩 객체를 stdClass로 남기므로 배열로 바꿔 검증한다.
+        if (is_object($item)) {
+            $item = get_object_vars($item);
+        }
         if (!is_array($item)) {
             fail(400, '장소 형식이 올바르지 않습니다.');
         }
@@ -2032,7 +2037,7 @@ function generate_feedback_title($content)
         if ($body === false) {
             return '';
         }
-        list($status, $response) = gemini_post(gemini_api_key(), $body);
+        list($status, $response) = gemini_post(gemini_api_key(), $body, FEEDBACK_TITLE_TIMEOUT);
         if ($status !== 200) {
             if ($status !== 0) {
                 error_log('[get-together] Gemini 제목 생성 HTTP ' . $status . ': ' . substr($response, 0, 500));
@@ -2087,7 +2092,7 @@ function action_delete_feedback()
     $data = json_body();
     $id = read_id(input_value($data, 'id'));
     transaction(function (PDO $pdo) use ($me, $id) {
-        $stmt = $pdo->prepare('SELECT created_by FROM feedbacks WHERE id = ?');
+        $stmt = $pdo->prepare('SELECT created_by, status FROM feedbacks WHERE id = ?');
         $stmt->execute([$id]);
         $cur = $stmt->fetch();
         if ($cur === false) {
@@ -2095,6 +2100,9 @@ function action_delete_feedback()
         }
         if ((int)$cur['created_by'] !== $me['id'] && $me['is_admin'] !== 1) {
             fail(403, '작성자 본인 또는 관리자만 삭제할 수 있습니다.');
+        }
+        if ($me['is_admin'] !== 1 && in_array($cur['status'], ['in_progress', 'done'], true)) {
+            fail(403, '처리 중이거나 반영 완료된 요청은 관리자만 삭제할 수 있습니다.');
         }
         $pdo->prepare('DELETE FROM feedbacks WHERE id = ?')->execute([$id]);
     });
@@ -2251,7 +2259,7 @@ function chat_system_prompt($me)
 }
 
 // Gemini에 JSON을 POST하고 [HTTP 상태, 응답 본문]을 돌려준다. 연결 실패·타임아웃은 상태 0.
-function gemini_post($apiKey, $body)
+function gemini_post($apiKey, $body, $timeout = GEMINI_TIMEOUT)
 {
     $headers = ['Content-Type: application/json', 'x-goog-api-key: ' . $apiKey];
     if (function_exists('curl_init')) {
@@ -2261,7 +2269,7 @@ function gemini_post($apiKey, $body)
             CURLOPT_HTTPHEADER => $headers,
             CURLOPT_POSTFIELDS => $body,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => GEMINI_TIMEOUT,
+            CURLOPT_TIMEOUT => $timeout,
             CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4,
         ]);
         $response = curl_exec($ch);
@@ -2280,7 +2288,7 @@ function gemini_post($apiKey, $body)
             'header' => implode("\r\n", $headers),
             'content' => $body,
             'ignore_errors' => true,
-            'timeout' => GEMINI_TIMEOUT,
+            'timeout' => $timeout,
         ],
     ]);
     $response = @file_get_contents(GEMINI_API_URL, false, $context);
