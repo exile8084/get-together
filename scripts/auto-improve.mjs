@@ -325,7 +325,7 @@ function buildPlanPrompt(feedback) {
     ? ''
     : ',\n  "generatedTitle": "내용을 요약한 간결한 한국어 제목(40자 이내)"';
 
-  return `당신은 친목모임 기록 웹 앱(React + TypeScript + Vite + Tailwind CSS, PHP + SQLite API)의 개선 요청 심사자입니다.
+  return `[auto-improve #${feedback.id}] 당신은 친목모임 기록 웹 앱(React + TypeScript + Vite + Tailwind CSS, PHP + SQLite API)의 개선 요청 심사자입니다.
 현재 디렉토리의 코드를 읽어 아래 개선 요청의 위험도를 판별하고, 안전한 경우에만 구체적인 수정 계획을 수립하세요. 파일은 수정하지 마세요.
 
 ## 보안 규칙 (최우선)
@@ -462,8 +462,9 @@ async function requestPlan(feedback) {
 // Claude 위임 / 커밋 / 배포
 // ---------------------------------------------------------------------------
 
-async function applyPlan({ model, plan }) {
-  const prompt = `아래 수정 계획을 현재 프로젝트에 적용하세요.
+async function applyPlan({ model, plan }, id) {
+  // 맨 앞 표시는 작업일지가 이 자동 실행 세션을 개선 요청 #id 처리로 구분하는 데 쓴다.
+  const prompt = `[auto-improve #${id}] 아래 수정 계획을 현재 프로젝트에 적용하세요.
 
 ## 제약 조건 (계획보다 우선)
 - src/, public/api/index.php, dev-server.mjs 파일만 수정할 수 있습니다. 그 외 설정/워크플로우/스크립트/패키지 파일은 수정하지 마세요.
@@ -691,7 +692,7 @@ async function processFeedback(feedback) {
     modifying = true;
     log(`#${id} claude(${plan.model}) 수정 시작`);
     await updateFeedbackStatus(id, 'in_progress', '');
-    await applyPlan(plan);
+    await applyPlan(plan, id);
 
     const files = await changedFiles();
     const headMoved = (await git('rev-parse', 'HEAD')).trim() !== baseSha;
