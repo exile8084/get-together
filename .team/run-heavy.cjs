@@ -152,6 +152,10 @@ function runTeam({ name, model }) {
     delete env.CLAUDECODE;
     // claude -p would stop background subagents after 10 minutes; --timeout bounds the run instead.
     env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS = '0';
+    // PATH에 ~/.local/bin이 없는 환경에서도 claude를 찾도록 뒤에 덧붙인다. (Windows의 키 이름은 'Path')
+    const home = process.env.USERPROFILE || process.env.HOME || '';
+    const pathKey = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') || 'PATH';
+    env[pathKey] = [env[pathKey], path.join(home, '.local', 'bin')].filter(Boolean).join(path.delimiter);
 
     const child = spawn(`claude --model ${model} -p`, {
       shell: true,

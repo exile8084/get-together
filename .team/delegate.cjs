@@ -119,6 +119,7 @@ function killTree(child) {
 function run(cmd) {
   const env = { ...process.env, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(BG_WAIT_MS) };
   const child = spawn(cmd, args, { cwd: ROOT, env, stdio: ['pipe', 'pipe', 'pipe'] });
+  let retried = false;
   let lastOutput = Date.now();
   const watchdog = setInterval(() => {
     if (interrupted || Date.now() - lastOutput < IDLE_MS) return;
@@ -149,13 +150,17 @@ function run(cmd) {
     clearInterval(watchdog);
     const home = process.env.USERPROFILE || process.env.HOME || '';
     const alt = path.join(home, '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude');
-    if (e.code === 'ENOENT' && cmd === 'claude' && fs.existsSync(alt)) return run(alt);
+    if (e.code === 'ENOENT' && cmd === 'claude' && fs.existsSync(alt)) {
+      retried = true;   // this child's 'close' still fires; it must not end the script
+      return run(alt);
+    }
     console.error(`claude 실행 실패: ${e.message}`);
     log.end();
     process.exit(1);
   });
   child.on('close', (code) => {
     clearInterval(watchdog);
+    if (retried) return;
     if (interrupted) {
       emit(`${clock()}  === 중단됨: ${interrupted} ===`);
       emit('작업이 끝나지 않았습니다. 사용자에게 알리고, 같은 프롬프트를 그대로 다시 실행하지 말고 변경 파일과 보고서를 확인한 뒤 남은 일을 새로 위임하세요.');
